@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { chooseDirectory, chooseExecutable, chooseFile, chooseGlossaryFile, chooseInputFile, chooseInputFiles, chooseOutputFile } from "./fileDialogs";
-import { getEnvStatus } from "./envStatus";
+import { getEnvStatus, saveEnvKeys } from "./envStatus";
 import {
   loadAppState,
   importGlossary,
@@ -241,6 +241,7 @@ function registerIpc(): void {
   handle("config:get", (_event, workflow) => ({ config: readWorkflowConfig(workflow), path: workflowConfigPath(workflow) }));
   handle("config:save", (_event, workflow: WorkflowName, config: WorkflowConfig) => configWriter(workflow).enqueue(config));
   handle("env:status", (_event, envFile: string) => getEnvStatus(envFile));
+  handle("env:save-keys", (_event, envFile: string, updates: Record<string, string>) => saveEnvKeys(envFile, updates));
   handle("env:verify-hosted-models", (_event, envFile: string) => verifyHostedModels(envFile));
   handle("local-models:list", () => listLocalProfiles());
   handle("local-models:status", (_event, modelsDirectory: string, profileId: string) => localModelStatus(modelsDirectory, profileId, paths().userModelsRoot));

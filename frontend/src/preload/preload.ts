@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld("subtitler", {
   getWorkflowConfig: (workflow: WorkflowName) => ipcRenderer.invoke("config:get", workflow),
   saveWorkflowConfig: (workflow: WorkflowName, config: WorkflowConfig) => ipcRenderer.invoke("config:save", workflow, config),
   getEnvStatus: (envFile: string) => ipcRenderer.invoke("env:status", envFile),
+  saveEnvKeys: (envFile: string, updates: Record<string, string>) => ipcRenderer.invoke("env:save-keys", envFile, updates),
   verifyHostedModels: (envFile: string) => ipcRenderer.invoke("env:verify-hosted-models", envFile),
   listLocalProfiles: () => ipcRenderer.invoke("local-models:list"),
   getLocalModelStatus: (modelsDirectory: string, profileId: string) => ipcRenderer.invoke("local-models:status", modelsDirectory, profileId),

@@ -1,0 +1,238 @@
+
+<!doctype html>
+<html lang="en">
+
+<head>
+    <title>Code coverage report for renderer/components/settings/HostedSettingsSection.tsx</title>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="../../../prettify.css" />
+    <link rel="stylesheet" href="../../../base.css" />
+    <link rel="shortcut icon" type="image/x-icon" href="../../../favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style type='text/css'>
+        .coverage-summary .sorter {
+            background-image: url(../../../sort-arrow-sprite.png);
+        }
+    </style>
+</head>
+    
+<body>
+<div class='wrapper'>
+    <div class='pad1'>
+        <h1><a href="../../../index.html">All files</a> / <a href="index.html">renderer/components/settings</a> HostedSettingsSection.tsx</h1>
+        <div class='clearfix'>
+            
+            <div class='fl pad1y space-right2'>
+                <span class="strong">0% </span>
+                <span class="quiet">Statements</span>
+                <span class='fraction'>0/66</span>
+            </div>
+        
+            
+            <div class='fl pad1y space-right2'>
+                <span class="strong">0% </span>
+                <span class="quiet">Branches</span>
+                <span class='fraction'>0/96</span>
+            </div>
+        
+            
+            <div class='fl pad1y space-right2'>
+                <span class="strong">0% </span>
+                <span class="quiet">Functions</span>
+                <span class='fraction'>0/27</span>
+            </div>
+        
+            
+            <div class='fl pad1y space-right2'>
+                <span class="strong">0% </span>
+                <span class="quiet">Lines</span>
+                <span class='fraction'>0/27</span>
+            </div>
+        
+            
+        </div>
+        <p class="quiet">
+            Press <em>n</em> or <em>j</em> to go to the next uncovered block, <em>b</em>, <em>p</em> or <em>k</em> for the previous block.
+        </p>
+        <template id="filterTemplate">
+            <div class="quiet">
+                Filter:
+                <input type="search" id="fileSearch">
+            </div>
+        </template>
+    </div>
+    <div class='status-line low'></div>
+    <pre><table class="coverage">
+<tr><td class="line-count quiet"><a name='L1'></a><a href='#L1'>1</a>
+<a name='L2'></a><a href='#L2'>2</a>
+<a name='L3'></a><a href='#L3'>3</a>
+<a name='L4'></a><a href='#L4'>4</a>
+<a name='L5'></a><a href='#L5'>5</a>
+<a name='L6'></a><a href='#L6'>6</a>
+<a name='L7'></a><a href='#L7'>7</a>
+<a name='L8'></a><a href='#L8'>8</a>
+<a name='L9'></a><a href='#L9'>9</a>
+<a name='L10'></a><a href='#L10'>10</a>
+<a name='L11'></a><a href='#L11'>11</a>
+<a name='L12'></a><a href='#L12'>12</a>
+<a name='L13'></a><a href='#L13'>13</a>
+<a name='L14'></a><a href='#L14'>14</a>
+<a name='L15'></a><a href='#L15'>15</a>
+<a name='L16'></a><a href='#L16'>16</a>
+<a name='L17'></a><a href='#L17'>17</a>
+<a name='L18'></a><a href='#L18'>18</a>
+<a name='L19'></a><a href='#L19'>19</a>
+<a name='L20'></a><a href='#L20'>20</a>
+<a name='L21'></a><a href='#L21'>21</a>
+<a name='L22'></a><a href='#L22'>22</a>
+<a name='L23'></a><a href='#L23'>23</a>
+<a name='L24'></a><a href='#L24'>24</a>
+<a name='L25'></a><a href='#L25'>25</a>
+<a name='L26'></a><a href='#L26'>26</a>
+<a name='L27'></a><a href='#L27'>27</a>
+<a name='L28'></a><a href='#L28'>28</a>
+<a name='L29'></a><a href='#L29'>29</a>
+<a name='L30'></a><a href='#L30'>30</a>
+<a name='L31'></a><a href='#L31'>31</a>
+<a name='L32'></a><a href='#L32'>32</a>
+<a name='L33'></a><a href='#L33'>33</a>
+<a name='L34'></a><a href='#L34'>34</a>
+<a name='L35'></a><a href='#L35'>35</a>
+<a name='L36'></a><a href='#L36'>36</a>
+<a name='L37'></a><a href='#L37'>37</a>
+<a name='L38'></a><a href='#L38'>38</a>
+<a name='L39'></a><a href='#L39'>39</a>
+<a name='L40'></a><a href='#L40'>40</a>
+<a name='L41'></a><a href='#L41'>41</a>
+<a name='L42'></a><a href='#L42'>42</a>
+<a name='L43'></a><a href='#L43'>43</a>
+<a name='L44'></a><a href='#L44'>44</a>
+<a name='L45'></a><a href='#L45'>45</a>
+<a name='L46'></a><a href='#L46'>46</a>
+<a name='L47'></a><a href='#L47'>47</a>
+<a name='L48'></a><a href='#L48'>48</a>
+<a name='L49'></a><a href='#L49'>49</a>
+<a name='L50'></a><a href='#L50'>50</a>
+<a name='L51'></a><a href='#L51'>51</a>
+<a name='L52'></a><a href='#L52'>52</a></td><td class="line-coverage quiet"><span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span></td><td class="text"><pre class="prettyprint lang-js">import { AlertTriangle, Brain, CheckCircle, CircleGauge, FolderOpen, Info, RefreshCw, Zap } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { APPROVED_MODELS, hostedOptions as catalogHostedOptions, isHostedModelVerified, type HostedOption } from "../../../shared/hostedModelCatalog";
+import type { CoreWorkflowSettings, EnvStatus, HostedModelVerification } from "../../lib/types";
+import TooltipLabel from "../TooltipLabel";
+import SetupSection from "./SetupSection";
+import { useI18n } from "../../i18n";
+&nbsp;
+type Props = { settings: CoreWorkflowSettings; envFile: string; envStatus: EnvStatus; verification: HostedModelVerification | null; verifying: boolean; expanded: boolean; onToggle(): void; onChange(settings: CoreWorkflowSettings): void; onEnvFile(path: string): void; onVerify(): void };
+&nbsp;
+export default function <span class="fstat-no" title="function not covered" >HostedSettingsSection({</span> settings, envFile, envStatus, verification, verifying, expanded, onToggle, onChange, onEnvFile, onVerify }: Props) {
+  const { t } = <span class="cstat-no" title="statement not covered" >useI18n()</span>;
+  const hosted = <span class="cstat-no" title="statement not covered" >settings.hosted ?? { transcriptionProvider: "gemini", transcriptionModel: APPROVED_MODELS.gemini38Flash, fallbackTranscriptionProvider: "openai", fallbackTranscriptionModel: APPROVED_MODELS.openaiTranscriptionGpt, cleanupProvider: "openai", cleanupModel: APPROVED_MODELS.openaiCleanup56Luna, envFile: "" };</span>
+  function <span class="fstat-no" title="function not covered" >setCost(k</span>ey: keyof NonNullable&lt;CoreWorkflowSettings["cost"]&gt;, value: number | boolean) { <span class="cstat-no" title="statement not covered" >onChange({ ...settings, cost: { maxEstimatedApiCostUsd: 5, allowApiSpend: false, estimateCostOnly: false, ...settings.cost, [key]: value } }); }</span>
+  async function <span class="fstat-no" title="function not covered" >pickEnv() {</span> const path = <span class="cstat-no" title="statement not covered" >await window.subtitler.chooseFile(); <span class="cstat-no" title="statement not covered" >i</span>f (path) <span class="cstat-no" title="statement not covered" >onEnvFile(path); }</span></span>
+<span class="cstat-no" title="statement not covered" >  return &lt;&gt;</span>
+    &lt;SetupSection title={t("settings.hosted.apiKeys")} detail={envStatus.exists ? t("settings.hosted.keySelected") : t("settings.hosted.chooseEnv")} ready={envStatus.exists} expanded={expanded} onToggle={onToggle}&gt;
+      &lt;label&gt;&lt;TooltipLabel text={t("settings.hosted.envHelp")}&gt;{t("settings.hosted.envFile")}&lt;/TooltipLabel&gt;&lt;div className="row"&gt;&lt;input value={envFile} <span class="fstat-no" title="function not covered" >onChange={(e</span>vent) =&gt; <span class="cstat-no" title="statement not covered" >onEnvFile(event.target.value)} /&gt;</span>&lt;button className="icon-button" onClick={pickEnv} title={t("settings.hosted.chooseEnvAria")}&gt;&lt;FolderOpen size={17} /&gt;&lt;/button&gt;&lt;/div&gt;&lt;/label&gt;
+      &lt;div className="status-grid"&gt;&lt;EnvBadge label=".env" ok={envStatus.exists} /&gt;&lt;EnvBadge label="OPENAI_API_KEY" ok={envStatus.keysPresent.OPENAI_API_KEY} /&gt;&lt;EnvBadge label="GEMINI_API_KEY" ok={envStatus.keysPresent.GEMINI_API_KEY} /&gt;&lt;/div&gt;
+      &lt;button onClick={onVerify} disabled={verifying || !envStatus.exists}&gt;&lt;RefreshCw size={16} className={verifying ? "spin" : ""} /&gt; {verifying ? t("settings.hosted.checkingApis") : t("settings.hosted.verify")}&lt;/button&gt;
+      {verification &amp;&amp; &lt;VerificationSummary result={verification} /&gt;}
+    &lt;/SetupSection&gt;
+    &lt;div className="stack"&gt;
+      &lt;HostedModelSelect label={t("settings.hosted.transcription")} tip={t("settings.hosted.transcriptionHelp")} options={hostedOptions(verification, "transcription")} value={`${hosted.transcriptionProvider}:${hosted.transcriptionModel}`} <span class="fstat-no" title="function not covered" >onChange={(p</span>rovider, model) =&gt; <span class="cstat-no" title="statement not covered" >onChange({ ...settings, hosted: { ...hosted, transcriptionProvider: provider, transcriptionModel: model } })} /&gt;</span>
+      &lt;HostedModelSelect label={t("settings.hosted.fallback")} tip={t("settings.hosted.fallbackHelp")} options={hostedOptions(verification, "transcription")} value={`${hosted.fallbackTranscriptionProvider}:${hosted.fallbackTranscriptionModel}`} <span class="fstat-no" title="function not covered" >onChange={(p</span>rovider, model) =&gt; <span class="cstat-no" title="statement not covered" >onChange({ ...settings, hosted: { ...hosted, fallbackTranscriptionProvider: provider, fallbackTranscriptionModel: model } })} /&gt;</span>
+      &lt;HostedModelSelect label={t("settings.hosted.cleanup")} tip={t("settings.hosted.cleanupHelp")} options={hostedOptions(verification, "cleanup")} value={`${hosted.cleanupProvider}:${hosted.cleanupModel}`} <span class="fstat-no" title="function not covered" >onChange={(p</span>rovider, model) =&gt; <span class="cstat-no" title="statement not covered" >onChange({ ...settings, hosted: { ...hosted, cleanupProvider: provider, cleanupModel: model } })} /&gt;</span>
+      &lt;div className="two-col"&gt;&lt;label&gt;&lt;TooltipLabel text={t("settings.hosted.maxCostHelp")}&gt;{t("settings.hosted.maxCost")}&lt;/TooltipLabel&gt;&lt;input type="number" min={0} step={0.1} value={settings.cost?.maxEstimatedApiCostUsd ?? 5} <span class="fstat-no" title="function not covered" >onChange={(e</span>vent) =&gt; <span class="cstat-no" title="statement not covered" >setCost("maxEstimatedApiCostUsd", Number(event.target.value))} /&gt;</span>&lt;/label&gt;&lt;label className="check"&gt;&lt;input type="checkbox" checked={settings.cost?.allowApiSpend ?? false} <span class="fstat-no" title="function not covered" >onChange={(e</span>vent) =&gt; <span class="cstat-no" title="statement not covered" >setCost("allowApiSpend", event.target.checked)} /&gt;</span>&lt;TooltipLabel text={t("settings.hosted.allowSpendHelp")}&gt;{t("settings.hosted.allowSpend")}&lt;/TooltipLabel&gt;&lt;/label&gt;&lt;/div&gt;
+      &lt;label className="check"&gt;&lt;input type="checkbox" checked={settings.cost?.estimateCostOnly ?? false} <span class="fstat-no" title="function not covered" >onChange={(e</span>vent) =&gt; <span class="cstat-no" title="statement not covered" >setCost("estimateCostOnly", event.target.checked)} /&gt;</span>&lt;TooltipLabel text={t("settings.hosted.estimateOnlyHelp")}&gt;{t("settings.hosted.estimateOnly")}&lt;/TooltipLabel&gt;&lt;/label&gt;
+    &lt;/div&gt;
+  &lt;/&gt;;
+}
+&nbsp;
+function <span class="fstat-no" title="function not covered" >hostedOptions(r</span>esult: HostedModelVerification | null, role: "transcription" | "cleanup"): HostedOption[] { <span class="cstat-no" title="statement not covered" >return result ? catalogHostedOptions(role).<span class="fstat-no" title="function not covered" >filter((o</span>ption) =&gt; <span class="cstat-no" title="statement not covered" >isHostedModelVerified(option.provider, option.model, role, result))</span> : []; }</span>
+function <span class="fstat-no" title="function not covered" >HostedModelSelect({</span> label, tip, options, value, onChange }: { label: string; tip: string; options: HostedOption[]; value: string; onChange(provider: "openai" | "gemini", model: string): void }) { const { t } = <span class="cstat-no" title="statement not covered" >useI18n()</span>; const selected = <span class="cstat-no" title="statement not covered" >options.<span class="fstat-no" title="function not covered" >find((o</span>ption) =&gt; <span class="cstat-no" title="statement not covered" >`${option.provider}:${option.model}` === value)</span> ?? options[0]; <span class="cstat-no" title="statement not covered" >r</span>eturn &lt;label&gt;&lt;TooltipLabel text={tip}&gt;{label}&lt;/TooltipLabel&gt;{options.length &gt; 1 &amp;&amp; selected ? &lt;ModelDropdown options={options} selected={selected} onChange={onChange} /&gt; : selected ? &lt;div className="model-option-row disabled-field"&gt;&lt;span&gt;{selected.label}&lt;/span&gt;&lt;ModelTraits option={selected} /&gt;&lt;/div&gt; : &lt;div className="disabled-field"&gt;{t("settings.hosted.verifyToSelect")}&lt;/div&gt;}&lt;/label&gt;; }</span>
+function <span class="fstat-no" title="function not covered" >ModelDropdown({</span> options, selected, onChange }: { options: HostedOption[]; selected: HostedOption; onChange(provider: "openai" | "gemini", model: string): void }) { const [open, setOpen] = <span class="cstat-no" title="statement not covered" >useState(false); c</span>onst root = <span class="cstat-no" title="statement not covered" >useRef&lt;HTMLDivElement&gt;(null); <span class="cstat-no" title="statement not covered" ><span class="fstat-no" title="function not covered" >u</span>seEffect(() =&gt; {</span> <span class="cstat-no" title="statement not covered" >if (!open) <span class="cstat-no" title="statement not covered" >return; c</span></span>onst <span class="cstat-no" title="statement not covered" ><span class="fstat-no" title="function not covered" >close = (e</span>vent: MouseEvent) =&gt; { <span class="cstat-no" title="statement not covered" >if (!root.current?.contains(event.target as Node)) <span class="cstat-no" title="statement not covered" >setOpen(false); }</span></span>; <span class="cstat-no" title="statement not covered" >d</span>ocument.addEventListener("mousedown", close); <span class="cstat-no" title="statement not covered" ><span class="fstat-no" title="function not covered" >r</span>eturn () =&gt; <span class="cstat-no" title="statement not covered" >d</span>ocument.removeEventListener("mousedown", close); }</span></span>, [open]); <span class="cstat-no" title="statement not covered" >r</span>eturn &lt;div className="model-dropdown" ref={root}&gt;&lt;button type="button" className="model-dropdown-trigger" aria-haspopup="listbox" aria-expanded={open} <span class="fstat-no" title="function not covered" >onClick={() =&gt; <span class="cstat-no" title="statement not covered" >s</span>etOpen(!open)}&gt;&lt;</span>span&gt;{selected.label}&lt;/span&gt;&lt;ModelTraits option={selected} /&gt;&lt;/button&gt;{open &amp;&amp; &lt;div className="model-dropdown-menu" role="listbox"&gt;{options.<span class="fstat-no" title="function not covered" >map((o</span>ption) =&gt; <span class="cstat-no" title="statement not covered" >&lt;button type="button" role="option" aria-selected={option.model === selected.model &amp;&amp; option.provider === selected.provider} className="model-option-row" key={`${option.provider}:${option.model}`} <span class="fstat-no" title="function not covered" >onClick={() =&gt; {</span> <span class="cstat-no" title="statement not covered" >onChange(option.provider, option.model); <span class="cstat-no" title="statement not covered" >s</span>etOpen(false); }</span>}&gt;&lt;span&gt;{option.label}&lt;/span&gt;&lt;ModelTraits option={option} /&gt;&lt;/button&gt;)</span>}&lt;/div&gt;}&lt;/div&gt;; }</span>
+function <span class="fstat-no" title="function not covered" >ModelTraits({</span> option }: { option: HostedOption }) { const { t } = <span class="cstat-no" title="statement not covered" >useI18n()</span>; const Icon = <span class="cstat-no" title="statement not covered" >option.emphasis === "quality" ? Brain : option.emphasis === "speed" ? Zap : CircleGauge; c</span>onst title = <span class="cstat-no" title="statement not covered" >option.emphasis === "quality" ? t("settings.hosted.quality") : option.emphasis === "speed" ? t("settings.hosted.speed") : t("settings.hosted.balanced"); <span class="cstat-no" title="statement not covered" >r</span>eturn &lt;span className={`model-traits traits-${option.emphasis}`} <span class="fstat-no" title="function not covered" >onClick={(e</span>vent) =&gt; <span class="cstat-no" title="statement not covered" >event.stopPropagation()}&gt;&lt;</span>span title={title}&gt;&lt;Icon size={16} /&gt;&lt;/span&gt;&lt;span className="tooltip model-info" tabIndex={0}&gt;&lt;Info size={15} /&gt;&lt;span className="tooltip-content"&gt;{hostedModelBlurb(option, t)}&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;; }</span>
+function <span class="fstat-no" title="function not covered" >VerificationSummary({</span> result }: { result: HostedModelVerification }) { <span class="cstat-no" title="statement not covered" >return &lt;div className="verification-grid"&gt;&lt;ProviderVerification label="OpenAI" result={result.openai} /&gt;&lt;ProviderVerification label="Gemini" result={result.gemini} /&gt;&lt;/div&gt;; }</span>
+function <span class="fstat-no" title="function not covered" >ProviderVerification({</span> label, result }: { label: string; result: HostedModelVerification["openai"] | HostedModelVerification["gemini"] }) { const { t } = <span class="cstat-no" title="statement not covered" >useI18n()</span>; const cleanupCount = <span class="cstat-no" title="statement not covered" >Number(result.cleanup) + Number("cleanup37" in result &amp;&amp; result.cleanup37) + Number("cleanup56Luna" in result &amp;&amp; result.cleanup56Luna); c</span>onst transcriptionCount = <span class="cstat-no" title="statement not covered" >Number("transcription" in result &amp;&amp; result.transcription) + Number("transcription38" in result &amp;&amp; result.transcription38) + Number("transcription37" in result &amp;&amp; result.transcription37) + Number("transcriptionGpt" in result &amp;&amp; result.transcriptionGpt) + Number("transcription31Pro" in result &amp;&amp; result.transcription31Pro) + Number("transcription31FlashLite" in result &amp;&amp; result.transcription31FlashLite); c</span>onst ok = <span class="cstat-no" title="statement not covered" >transcriptionCount &gt; 0 || cleanupCount &gt; 0; c</span>onst detail = <span class="cstat-no" title="statement not covered" >!result.keyPresent ? t("settings.hosted.noKey") : result.error || t("settings.hosted.verificationDetail", { transcription: transcriptionCount, cleanup: cleanupCount, suffix: cleanupCount === 1 ? "" : "s" }); <span class="cstat-no" title="statement not covered" >r</span>eturn &lt;div className={ok ? "verification-ok" : "verification-failed"} role={ok ? undefined : "alert"} title={detail}&gt;{ok ? &lt;CheckCircle size={15} /&gt; : &lt;AlertTriangle size={15} /&gt;}&lt;span&gt;&lt;strong&gt;{label}&lt;/strong&gt;&lt;small&gt;{detail}&lt;/small&gt;&lt;/span&gt;&lt;/div&gt;; }</span>
+function <span class="fstat-no" title="function not covered" >EnvBadge({</span> label, ok }: { label: string; ok: boolean }) { <span class="cstat-no" title="statement not covered" >return &lt;span className={ok ? "env-ok" : "env-missing"}&gt;{ok ? &lt;CheckCircle size={14} /&gt; : &lt;AlertTriangle size={14} /&gt;}{label}&lt;/span&gt;; }</span>
+&nbsp;
+function <span class="fstat-no" title="function not covered" >hostedModelBlurb(o</span>ption: HostedOption, t: ReturnType&lt;typeof useI18n&gt;["t"]): string {
+<span class="cstat-no" title="statement not covered" >  if (option.model === APPROVED_MODELS.openaiTranscriptionGpt) <span class="cstat-no" title="statement not covered" >return t("settings.hosted.model.openaiTranscription");</span></span>
+<span class="cstat-no" title="statement not covered" >  if (option.model === APPROVED_MODELS.openaiCleanup) <span class="cstat-no" title="statement not covered" >return t("settings.hosted.model.openaiCleanup");</span></span>
+<span class="cstat-no" title="statement not covered" >  if (option.model === APPROVED_MODELS.openaiCleanup56Luna) <span class="cstat-no" title="statement not covered" >return t("settings.hosted.model.openaiLuna");</span></span>
+<span class="cstat-no" title="statement not covered" >  if (option.model === APPROVED_MODELS.gemini38Flash) <span class="cstat-no" title="statement not covered" >return t("settings.hosted.model.gemini38");</span></span>
+<span class="cstat-no" title="statement not covered" >  if (option.model === APPROVED_MODELS.gemini) <span class="cstat-no" title="statement not covered" >return t("settings.hosted.model.gemini35");</span></span>
+<span class="cstat-no" title="statement not covered" >  if (option.model === APPROVED_MODELS.gemini36Flash) <span class="cstat-no" title="statement not covered" >return t("settings.hosted.model.gemini36");</span></span>
+<span class="cstat-no" title="statement not covered" >  if (option.model === APPROVED_MODELS.gemini31Pro) <span class="cstat-no" title="statement not covered" >return t("settings.hosted.model.gemini31Pro");</span></span>
+<span class="cstat-no" title="statement not covered" >  if (option.model === APPROVED_MODELS.gemini31FlashLite) <span class="cstat-no" title="statement not covered" >return t("settings.hosted.model.gemini31Lite");</span></span>
+<span class="cstat-no" title="statement not covered" >  return option.blurb;</span>
+}
+&nbsp;</pre></td></tr></table></pre>
+
+                <div class='push'></div><!-- for sticky footer -->
+            </div><!-- /wrapper -->
+            <div class='footer quiet pad2 space-top1 center small'>
+                Code coverage generated by
+                <a href="https://istanbul.js.org/" target="_blank" rel="noopener noreferrer">istanbul</a>
+                at 2026-09-14T23:56:25.064Z
+            </div>
+        <script src="../../../prettify.js"></script>
+        <script>
+            window.onload = function () {
+                prettyPrint();
+            };
+        </script>
+        <script src="../../../sorter.js"></script>
+        <script src="../../../block-navigation.js"></script>
+    </body>
+</html>
+    

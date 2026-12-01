@@ -56,6 +56,7 @@ declare global {
       getWorkflowConfig(workflow: WorkflowName): Promise<{ config: WorkflowConfig; path: string }>;
       saveWorkflowConfig(workflow: WorkflowName, config: WorkflowConfig): Promise<void>;
       getEnvStatus(envFile: string): Promise<EnvStatus>;
+      saveEnvKeys(envFile: string, updates: Record<string, string>): Promise<EnvStatus>;
       verifyHostedModels(envFile: string): Promise<HostedModelVerification>;
       listLocalProfiles(): Promise<LocalModelProfile[]>;
       getLocalModelStatus(modelsDirectory: string, profileId: string): Promise<LocalModelStatus>;

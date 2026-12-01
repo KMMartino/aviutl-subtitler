@@ -61,6 +61,7 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
     case "config:save": exact(args, 2); assertEnum(args[0], workflows); assertPlainObject(args[1]); return;
     case "env:status": case "env:verify-hosted-models": case "path:exists": case "runtime:python-status":
     case "media:analyze": case "shell:open-path": case "shell:show-item": return absolutePathArg(args);
+    case "env:save-keys": exact(args, 2); assertAbsolutePath(args[0]); assertPlainObject(args[1]); return;
     case "local-models:status": case "local-models:delete-managed": exact(args, 2); assertAbsolutePath(args[0]); assertShortString(args[1]); return;
     case "local-models:download": exactRange(args, 2, 3); assertAbsolutePath(args[0]); assertShortString(args[1]); if (args[2] !== undefined && args[2] !== "direct" && args[2] !== "huggingface") fail(); return;
     case "llama:status": exactRange(args, 1, 2); assertEnum(args[0], backends); if (args[1] !== undefined) assertShortString(args[1]); return;

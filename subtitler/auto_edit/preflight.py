@@ -168,6 +168,7 @@ def preflight_auto_edit(
             )
         else:
             try:
+                home.mkdir(parents=True, exist_ok=True)
                 login = _check([str(executable), "login", "status"], dict(env, CODEX_HOME=str(home)))
                 signed_in = login.returncode == 0 and any(
                     line.strip().lower().startswith("logged in using chatgpt")
@@ -181,7 +182,7 @@ def preflight_auto_edit(
                 else _status(
                     "unauthenticated",
                     "Codex did not confirm a ChatGPT login.",
-                    f'Set CODEX_HOME to "{home}" and run codex login with ChatGPT.',
+                    f"New-Item -ItemType Directory -Force -Path '{home}' | Out-Null; $env:CODEX_HOME = '{home}'; codex login",
                 )
             )
 

@@ -211,6 +211,7 @@ export type EnvStatus = {
     OPENAI_API_KEY: boolean;
     GEMINI_API_KEY: boolean;
     DASHSCOPE_API_KEY?: boolean;
+    PERPLEXITY_API_KEY?: boolean;
   };
 };
 
