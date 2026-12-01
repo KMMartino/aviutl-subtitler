@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import json
+import io
 import subprocess
 import tempfile
-import threading
-import time
+import shutil
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,6 +15,7 @@ from subtitler.media_analysis import (
     AnalyzedRange,
     BoundaryClassification,
     MediaAnalysisResponseError,
+    MediaAnalysisResult,
     OpenAIMediaAnalysisProvider,
     VisualSample,
     _extract_sample,
@@ -25,6 +26,7 @@ from subtitler.media_analysis import (
     _transition_budget,
     analyze_media,
     compare_visual_samples,
+    main,
 )
 
 
@@ -260,35 +262,88 @@ class MediaAnalysisTests(unittest.TestCase):
             evidence = compare_visual_samples(samples, ffmpeg="ffmpeg", output_dir=Path("."))
         self.assertEqual(max(evidence, key=lambda item: item["change_score"])["timestamp_ms"], 15_000)
 
-    def test_frame_extraction_runs_concurrently_but_returns_timeline_order(self) -> None:
-        active = 0
-        maximum_active = 0
-        lock = threading.Lock()
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required for frame equivalence verification")
+    def test_batched_extraction_preserves_frames_and_timestamps_with_fewer_processes(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_name:
+            directory = Path(temp_name)
+            video = directory / "test.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "testsrc2=size=128x72:rate=10", "-t", "2", "-y", str(video)],
+                           check=True, capture_output=True)
+            timestamps = [0.0, 0.2, 0.8, 1.2, 1.9]
+            originals = [_extract_sample(video, media_kind="video", index=index, timestamp=timestamp,
+                                         ffmpeg="ffmpeg", output_dir=directory, prefix="original")
+                         for index, timestamp in enumerate(timestamps)]
+            run = subprocess.run
+            with patch("subtitler.media_analysis.subprocess.run", wraps=run) as processes:
+                result = _extract_samples(video, media_kind="video", timestamps=timestamps,
+                                          ffmpeg="ffmpeg", output_dir=directory, prefix="batch")
+            self.assertEqual(processes.call_count, 2)
+            self.assertEqual([item.timestamp_sec for item in result], timestamps)
+            self.assertEqual([item.index for item in result], list(range(5)))
+            self.assertEqual([item.jpeg_path.read_bytes() for item in result],
+                             [item.jpeg_path.read_bytes() for item in originals])
 
-        def extract(_path, *, index, timestamp, output_dir, **_kwargs):
-            nonlocal active, maximum_active
-            with lock:
-                active += 1
-                maximum_active = max(maximum_active, active)
-            time.sleep(0.015 * (4 - index))
-            with lock:
-                active -= 1
-            return VisualSample(index, timestamp, output_dir / f"{index}.jpg")
+    def test_batched_extraction_rejects_missing_frames(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_name, patch("subtitler.media_analysis.subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0, stdout="", stderr="")):
+            with self.assertRaisesRegex(Exception, "Could not sample media"):
+                _extract_samples(Path("video.mp4"), media_kind="video", timestamps=[0.0, 1.0],
+                                 ffmpeg="ffmpeg", output_dir=Path(temp_name), prefix="sample")
 
-        with tempfile.TemporaryDirectory() as temp_name, patch(
-            "subtitler.media_analysis._extract_sample", side_effect=extract
-        ):
+    def test_empty_extraction_does_not_start_ffmpeg(self) -> None:
+        with patch("subtitler.media_analysis.subprocess.run") as run:
             result = _extract_samples(
-                Path(temp_name) / "video.mp4",
+                Path("video.mp4"),
                 media_kind="video",
-                timestamps=[0.0, 1.0, 2.0, 3.0],
+                timestamps=[],
                 ffmpeg="ffmpeg",
-                output_dir=Path(temp_name),
+                output_dir=Path("."),
                 prefix="sample",
             )
+            self.assertEqual(result, [])
+            run.assert_not_called()
 
-        self.assertGreater(maximum_active, 1)
-        self.assertEqual([item.index for item in result], [0, 1, 2, 3])
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required for end-of-video verification")
+    def test_audio_tail_recovers_last_video_sample_with_its_real_timestamp(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_name:
+            directory = Path(temp_name)
+            video = directory / "audio-tail.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "testsrc2=size=128x72:rate=10:duration=2", "-f", "lavfi", "-i",
+                            "sine=duration=2.3", "-y", str(video)], check=True, capture_output=True)
+            samples = _extract_samples(video, media_kind="video", timestamps=[0.0, 1.0, 2.2],
+                                       ffmpeg="ffmpeg", output_dir=directory, prefix="tail", recover_final_frame=True)
+            self.assertEqual([sample.timestamp_sec for sample in samples[:2]], [0.0, 1.0])
+            self.assertAlmostEqual(samples[-1].timestamp_sec, 1.2)
+            self.assertTrue(all(sample.jpeg_path.stat().st_size for sample in samples))
+
+    def test_missing_interior_frame_is_not_replaced_with_earlier_content(self) -> None:
+        def run_ffmpeg(command, **_kwargs):
+            for value in command:
+                if str(value).endswith(".jpg") and not str(value).endswith("001.jpg"):
+                    Path(value).write_bytes(b"jpeg")
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as directory, patch(
+                "subtitler.media_analysis.subprocess.run", side_effect=run_ffmpeg) as run:
+            with self.assertRaisesRegex(Exception, "1.000s.*no image"):
+                _extract_samples(Path("video.mp4"), media_kind="video", timestamps=[0., 1., 2.],
+                                 ffmpeg="ffmpeg", output_dir=Path(directory), prefix="sample")
+            self.assertEqual(run.call_count, 1)
+
+    def test_result_json_preserves_accents_on_windows_cp932_stdout(self) -> None:
+        result = MediaAnalysisResult("Pokémon Ragnarök 日本語", ["é", "ö"], [], "openai", "test", "test", 1, 0, 0, 0)
+        output = io.BytesIO()
+        console = io.TextIOWrapper(output, encoding="cp932")
+        with patch("sys.argv", ["media_analysis", "--asset", "image.jpg", "--kind", "image",
+                                "--model", "test", "--env-file", "unused"]), \
+             patch("sys.stdout", console), patch("subtitler.media_analysis.load_env_file"), \
+             patch("subtitler.media_analysis.OpenAIMediaAnalysisProvider"), \
+             patch("subtitler.media_analysis.analyze_media", return_value=result):
+            self.assertEqual(main(), 0)
+            console.flush()
+        payload = output.getvalue().decode("utf-8").split("@@SUBUTL_MEDIA_ANALYSIS@@", 1)[1]
+        self.assertEqual(json.loads(payload)["description"], result.description)
 
     def test_video_sampling_curves_match_anchors_and_probe_long_streams(self) -> None:
         self.assertEqual(
@@ -347,6 +402,22 @@ class MediaAnalysisTests(unittest.TestCase):
             [(0, 15000, "gameplay"), (15000, 30000, "talking_head")],
         )
         self.assertGreater(result.cost_usd, 0)
+
+    def test_range_overflow_preserves_final_event_instead_of_extending_previous_scene(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_name:
+            media = Path(temp_name) / "gameplay.mp4"
+            media.write_bytes(b"fixture")
+            samples = [VisualSample(i, i * 10.0, Path(temp_name) / f"{i}.jpg") for i in range(3)]
+            with patch("subtitler.media_analysis.sample_media", return_value=samples):
+                result = analyze_media(
+                    media_path=media, media_kind="video", duration_sec=30.0,
+                    ffmpeg="ffmpeg", provider=FakeProvider(), max_ranges=1,
+                    include_frame_differences=False,
+                )
+        self.assertEqual(
+            [(row.start_ms, row.end_ms, row.description) for row in result.segments],
+            [(0, 15000, "Continuous gameplay"), (15000, 30000, "Presenter appears")],
+        )
 
     def test_range_analysis_keeps_returned_segments_on_the_absolute_source_timeline(self) -> None:
         with tempfile.TemporaryDirectory() as temp_name:

@@ -743,8 +743,8 @@ h1 { font-size: 22px; margin: 0 0 3px; letter-spacing: 0; transition: font-size 
 .library-timeline li { display: grid; gap: 3px; overflow-wrap: anywhere; }
 .library-timeline small, .library-timeline p { color: var(--muted); margin: 0; }
 
-.library-bulk-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.library-bulk-actions button, .library-bulk-actions select { font-size: 12px; white-space: nowrap; }
+.library-bulk-actions { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+.library-bulk-actions button, .library-bulk-actions select { width: auto; flex: 0 0 auto; font-size: 12px; white-space: nowrap; }
 .library-catalog > .panel-title { flex-wrap: wrap; gap: 8px; }
 .library-asset-row { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 6px; align-items: center; }
 .library-asset-row > input { width: 14px; height: 14px; margin: 0; }
@@ -752,7 +752,10 @@ h1 { font-size: 22px; margin: 0 0 3px; letter-spacing: 0; transition: font-size 
 .library-selection-count button { padding: 3px 6px; font-size: 11px; }
 .library-job-progress { display: grid; gap: 5px; padding: 9px; border-radius: 6px; background: var(--soft); font-size: 12px; }
 .library-job-progress progress { width: 100%; accent-color: var(--primary); }
-.library-job-progress button { justify-self: start; font-size: 11px; }
+.library-job-header, .library-job-summary { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.library-job-summary { flex-wrap: wrap; }
+.library-job-summary small { margin-left: auto; text-align: right; }
+.library-job-progress button { flex: 0 0 auto; padding: 4px 10px; font-size: 11px; }
 
 .library-host { display: contents; }
 .library-host[hidden] { display: none; }

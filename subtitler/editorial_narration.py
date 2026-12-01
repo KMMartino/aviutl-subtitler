@@ -11,14 +11,14 @@ from .artifact_io import write_json_artifact
 from .editorial_cutting import narration_actions_from_briefs
 from .editorial_guidance import project_brief
 from .editorial_locale import output_language_instruction
-from .editorial_practices import EDITORIAL_PRACTICES_POLICY
+from .editorial_practices import EDITORIAL_PRACTICES_POLICY, NARRATION_SELECTION_POLICY
 from .editorial_recommendations import _activity_context, bounded_speech, catalog_overview
 from .editorial_structure import intersects
 from .errors import SubtitlerError
 from .hosted_inspection import HostedInspectionProvider
 from .operation_store import OperationStore, content_digest
 
-NARRATION_VERSION = 2
+NARRATION_VERSION = 3
 
 
 def narration_inputs(project: dict[str, Any]) -> dict[str, Any]:
@@ -40,7 +40,7 @@ def generate_narration(project: dict[str, Any], workspace: Path,
     usage = ApiUsageLedger()
     store = OperationStore(directory / 'operations', revision, usage)
     provider = HostedInspectionProvider(usage, directory / 'requests')
-    model = str(settings.get('narration_model', 'gpt-5.6-terra'))
+    model = str(settings.get('narration_model', 'gpt-6-sol'))
     overview = catalog_overview(recommendations['catalog'])
     briefs: list[dict[str, Any]] = []
     for source in recommendations['catalog']:
@@ -93,7 +93,7 @@ def generate_narration(project: dict[str, Any], workspace: Path,
                 'Do not write first-person read-aloud drafts, prescribe exact cuts, or dictate a finished edit. '
                 'Choose the supplied first/last state IDs bounding each proposed source range. These are editable suggestions, '
                 'not automatic removals. Keep prose concise and factual. '
-                + EDITORIAL_PRACTICES_POLICY + '\n'
+                + NARRATION_SELECTION_POLICY + EDITORIAL_PRACTICES_POLICY + '\n'
                 + output_language_instruction(str(project.get('processing_locale') or 'en'))
                 + '\n' + json.dumps(evidence, ensure_ascii=False, separators=(',', ':'))
             )

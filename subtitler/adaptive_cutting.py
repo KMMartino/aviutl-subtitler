@@ -366,8 +366,8 @@ def run_adaptive_cutting(*, project: dict[str, Any], documents: dict[str, Transc
     provider = provider or HostedInspectionProvider(usage, paid_directory / "requests")
     extract = frame_extractor or extract_inspection_frames
     measure_motion = motion_analyzer or sampled_regional_motion
-    collection_model = str(settings.get("collection_model", "gpt-5.6-luna"))
-    judge_model = str(settings.get("cutting_model", "gpt-5.6-terra"))
+    collection_model = str(settings.get("collection_model", "gpt-6-luna"))
+    judge_model = str(settings.get("cutting_model", "gpt-6-sol"))
     all_cuts: list[dict[str, Any]] = []
     source_reports: list[dict[str, Any]] = []
     intent = project_brief(project)

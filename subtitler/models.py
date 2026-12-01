@@ -33,6 +33,7 @@ class AlignedToken:
     start: float
     end: float
     kind: Literal["word", "char", "token"] = "token"
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

@@ -12,14 +12,35 @@ afterEach(() => {
 });
 
 describe("config store runtime paths", () => {
-  it("migrates the previous B-roll default once while preserving discovery and later model choices", () => {
+  it("migrates editorial models once without changing transcription or subtitle cleanup", () => {
+    const paths = makePaths();
+    writeWorkflowTemplates(paths);
+    const file = path.join(paths.userConfigRoot, "hosted-long-stream.json");
+    fs.mkdirSync(paths.userConfigRoot, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({
+      cleanup: { api_model: "gpt-5.6-luna" },
+      editorial: { analysis_model: "gpt-5.6-luna", director_model: "gpt-5.6-terra", escalation_model: "gpt-5.6-sol", subtitle_cleanup_model: "gpt-5.6-luna" },
+    }));
+    ensureFrontendState(paths);
+    const config = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(config.editorial).toEqual({ analysis_model: "gpt-6-luna", director_model: "gpt-6-sol", escalation_model: "gpt-6-sol", subtitle_cleanup_model: "gpt-5.6-luna" });
+    expect(config.cleanup.api_model).toBe("gpt-5.6-luna");
+    config.editorial.director_model = "gpt-5.6-terra";
+    fs.writeFileSync(file, JSON.stringify(config));
+    ensureFrontendState(paths);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).editorial.director_model).toBe("gpt-5.6-terra");
+  });
+
+  it.each(["gpt-5.6-terra", "gpt-5.6-luna"])("migrates the previous B-roll default %s once while preserving discovery and later model choices", (model) => {
     const paths = makePaths();
     writeWorkflowTemplates(paths);
     const file = path.join(paths.userConfigRoot, "hosted.json");
     fs.mkdirSync(paths.userConfigRoot, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ broll: { analysis_model: "gpt-5.6-terra", web_search_model: "gpt-5.6-terra", discover_web_assets: true } }));
+    fs.writeFileSync(file, JSON.stringify({ broll: { analysis_model: model, web_search_model: "gpt-5.6-terra", discover_web_assets: true } }));
+    fs.mkdirSync(paths.stateRoot, { recursive: true });
+    fs.writeFileSync(path.join(paths.stateRoot, "broll-luna-default-v1.json"), JSON.stringify({ complete: true }));
     ensureFrontendState(paths);
-    expect(JSON.parse(fs.readFileSync(file, "utf8")).broll).toEqual({ analysis_model: "gpt-5.6-luna", web_search_model: "gpt-5.6-terra", discover_web_assets: true });
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).broll).toEqual({ analysis_model: "gpt-6-luna", web_search_model: "gpt-5.6-terra", discover_web_assets: true });
     fs.writeFileSync(file, JSON.stringify({ broll: { analysis_model: "gpt-5.6-terra" } }));
     ensureFrontendState(paths);
     expect(JSON.parse(fs.readFileSync(file, "utf8")).broll.analysis_model).toBe("gpt-5.6-terra");
@@ -84,14 +105,20 @@ describe("config store runtime paths", () => {
     const file = path.join(paths.stateRoot, "settings.json");
     const legacy = JSON.parse(fs.readFileSync(file, "utf8"));
     delete legacy.appLocale;
+    delete legacy.codexHome;
     legacy.theme = "forest";
     fs.writeFileSync(file, JSON.stringify(legacy), "utf8");
 
     const settings = loadAppState(paths).settings;
 
     expect(settings.appLocale).toBe("en");
+    expect(settings.codexHome).toBe("");
     expect(settings.theme).toBe("forest");
     expect(JSON.parse(fs.readFileSync(file, "utf8")).appLocale).toBe("en");
+
+    const codexHome = path.join(paths.stateRoot, "codex-home");
+    saveAppSettings({ ...settings, codexHome }, paths);
+    expect(loadAppState(paths).settings.codexHome).toBe(codexHome);
   });
 
   it("does not overwrite existing user workflow configs", () => {

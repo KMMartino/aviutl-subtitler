@@ -3,8 +3,8 @@ import { workflows } from "../shared/workflowCatalog";
 import { BrowserWindow } from "electron";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import crypto from "node:crypto";
-import type { BrollCandidate, BrollReviewDecision, RunEvent, RunRequest, SilenceCutDecision, SilenceCutCandidate } from "../renderer/lib/types";
-import { buildRunCommand } from "./python";
+import type { AutoEditProgress, BrollCandidate, BrollReviewDecision, RunEvent, RunRequest, SilenceCutDecision, SilenceCutCandidate } from "../renderer/lib/types";
+import { buildRunCommand, type AutoEditProviderPaths } from "./python";
 import { logStream } from "./logStream";
 import type { RuntimePaths } from "./paths";
 
@@ -21,13 +21,13 @@ type ActiveRun = {
 
 let activeRun: ActiveRun | null = null;
 
-export function startRun(window: BrowserWindow, paths: RuntimePaths, pythonPath: string, request: RunRequest, callbacks?: { onControlEvent?(event: RunEvent): void; onFinish?(runId: string, status: "complete" | "failed" | "cancelled"): void | Promise<void> }): { runId: string } {
+export function startRun(window: BrowserWindow, paths: RuntimePaths, pythonPath: string, request: RunRequest, callbacks?: { onControlEvent?(event: RunEvent): void; onFinish?(runId: string, status: "complete" | "failed" | "cancelled"): void | Promise<void> }, providers?: AutoEditProviderPaths): { runId: string } {
   if (activeRun) {
     throw new Error("A run is already active");
   }
   const runId = crypto.randomUUID();
   const startedAtMs = Date.now();
-  const command = buildRunCommand(paths, pythonPath, request);
+  const command = buildRunCommand(paths, pythonPath, request, providers);
   const child = spawn(command.command, command.args, {
     cwd: command.cwd,
     env: command.env,
@@ -35,11 +35,13 @@ export function startRun(window: BrowserWindow, paths: RuntimePaths, pythonPath:
     detached: process.platform !== "win32",
   });
   activeRun = { runId, process: child, startedAtMs, cancelled: false };
+  let checkpointBound = Boolean(request.editorialCheckpoint);
   let finished = false;
   const finish = async (code: number | null, signal: string | null) => {
     if (finished) return;
     finished = true;
     const cancelled = activeRun?.cancelled ?? false;
+    const interrupted = command.autoEdit && (code === 2 || (cancelled && checkpointBound));
     // Keep the forced fallback alive after a cancelled parent exits: one of its
     // FFmpeg/llama-server descendants may have resisted graceful termination.
     if (activeRun?.forceTimer && !cancelled) {
@@ -51,15 +53,25 @@ export function startRun(window: BrowserWindow, paths: RuntimePaths, pythonPath:
     const elapsedMs = Date.now() - startedAtMs;
     activeRun = null;
     try {
-      const published = callbacks?.onFinish?.(runId, cancelled ? "cancelled" : code === 0 ? "complete" : "failed");
+      const published = callbacks?.onFinish?.(runId, cancelled || interrupted ? "cancelled" : code === 0 ? "complete" : "failed");
       if (published) await published;
     }
     catch (error) { code = 1; emit(window, { type: "error", runId, message: error instanceof Error ? error.message : String(error) }); }
-    emit(window, { type: "exit", runId, code, signal, elapsedMs, cancelled });
+    emit(window, { type: "exit", runId, code, signal, elapsedMs, cancelled, ...(interrupted ? { interrupted } : {}) });
   };
   emit(window, { type: "started", runId, commandPreview: command.preview, startedAt: new Date(startedAtMs).toISOString() });
 
-  const stdout = logStream((line) => handleStdoutLine(window, runId, line, callbacks?.onControlEvent));
+  const stdout = logStream((line) => {
+    if (command.autoEdit) {
+      const progress = parseAutoEditProgress(line);
+      if (progress) {
+        if ("checkpoint" in progress) checkpointBound = true;
+        emit(window, { type: "auto-edit-progress", runId, progress });
+      } else emit(window, { type: "stdout", runId, text: line });
+      return;
+    }
+    handleStdoutLine(window, runId, line, callbacks?.onControlEvent);
+  });
   const stderr = logStream((text) => emit(window, { type: "stderr", runId, text }));
   child.stdout.on("data", (data: Buffer) => stdout.write(data));
   child.stderr.on("data", (data: Buffer) => stderr.write(data));
@@ -73,6 +85,19 @@ export function startRun(window: BrowserWindow, paths: RuntimePaths, pythonPath:
     finish(code, signal);
   });
   return { runId };
+}
+
+function parseAutoEditProgress(line: string): AutoEditProgress | undefined {
+  if (!line.startsWith("{")) return;
+  let record: Record<string, unknown>;
+  try { record = JSON.parse(line); } catch { return; }
+  const { status, stage, checkpoint, workspace, exo_path, narration_exo_paths } = record;
+  if (typeof stage === "string" && (status === "running" || status === "complete" || status === "reused" || status === "blocked")) {
+    return { stage, status };
+  }
+  if (status === "running" && typeof checkpoint === "string" && typeof workspace === "string") return { status, checkpoint, workspace };
+  if (status === "complete" && typeof exo_path === "string" && Array.isArray(narration_exo_paths)
+    && narration_exo_paths.every((item) => typeof item === "string")) return { status, exo_path, narration_exo_paths };
 }
 
 export function submitSilenceReview(runId: string, reviewId: string, decisions: Array<{ candidateId: string; decision: SilenceCutDecision }>): void {

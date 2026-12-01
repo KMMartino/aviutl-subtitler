@@ -1,5 +1,5 @@
 import type { CreatorProject, ProjectCatalog, ProjectUpdate, TranscriptPreview } from "./shared/creatorProject";
-import type { AcquiredSource } from "./renderer/lib/types";
+import type { AcquiredSource, AutoEditPreflightOptions, AutoEditPreflightResult, AutoEditSourceSpec, EditorialCheckpointStatus } from "./renderer/lib/types";
 import type { AlignmentModelStatus, AppSettings, AppState, BrollReviewDecision, CurrentLlamaServerState, EditorialCheckpointInspection, EditorialCheckpointSummary, EditorialCutApplicationResult, EditorialGameSummary, EditorialSourceSelection, EncoderProbeResult, EnvStatus, FfmpegStatus, HostedModelVerification, HuggingFaceDownloaderStatus, LlamaBackendId, LlamaBackendOption, LlamaReleaseCheck, LocalModelProfile, LocalModelStatus, ManagedLlamaStatus, MediaAnalysis, MediaAnalysisDetail, MediaAnalysisScope, MediaAssetAnalysisEstimate, MediaAssetAnalysisResult, MediaAssetDetail, MediaAssetKind, MediaAssetListRequest, MediaAssetListResult, MediaBulkAnalysisPlan, MediaLibraryDirectory, MediaLibraryRoot, MediaLibraryScanResult, PythonRuntimeStatus, RunEvent, RunRequest, RuntimeSetupStatus, SilenceCutDecision, WebAssetAcquireRequest, WebAssetProbe, WorkflowConfig, WorkflowName, YtDlpStatus } from "./renderer/lib/types";
 
 export {};
@@ -84,7 +84,9 @@ declare global {
       deleteManagedYtDlp(): Promise<YtDlpStatus>;
       downloadAlignmentModel(): Promise<AlignmentModelStatus>;
       deleteAlignmentModel(): Promise<AlignmentModelStatus>;
-      inspectEditorialCheckpoint(checkpoint: string, sources?: EditorialSourceSelection[]): Promise<EditorialCheckpointInspection>;
+      preflightAutoEdit(options?: AutoEditPreflightOptions): Promise<AutoEditPreflightResult>;
+      getEditorialCheckpointStatus(checkpoint: string): Promise<EditorialCheckpointStatus>;
+      inspectEditorialCheckpoint(checkpoint: string, sources?: AutoEditSourceSpec[]): Promise<EditorialCheckpointInspection>;
       findEditorialCheckpoint(sources: EditorialSourceSelection[]): Promise<{ path: string; inspection: EditorialCheckpointInspection } | null>;
       listEditorialCheckpoints(): Promise<EditorialCheckpointSummary[]>;
       removeEditorialCheckpoint(checkpoint: string): Promise<void>;

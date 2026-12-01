@@ -43,12 +43,12 @@ SOURCE_DERIVED_EDITORIAL_FIELDS = (
 # behavior changes. See AGENTS.md for the mandatory maintenance rule.
 EDITORIAL_STAGE_VERSIONS: dict[str, int] = {
     "source_probe": 6,
-    "transcription": 16,
-    "visual_learning": 21,
+    "transcription": 17,
+    "visual_learning": 26,
     "semantic_spans": 10,
     "local_reconciliation": 1,
     "global_reconciliation": 15,
-    "action_planning": 36,
+    "action_planning": 49,
     "editorial_assets": 1,
 }
 GLOBAL_OUTPUT_FIELDS = (
@@ -498,10 +498,12 @@ def validate_editorial_project(artifact: dict[str, Any]) -> None:
         frame_rate = source.get("frame_rate")
         if frame_rate is not None and (not isinstance(frame_rate, (int, float)) or isinstance(frame_rate, bool) or frame_rate <= 0):
             raise SubtitlerError(f"Editorial source frame rate is invalid: {source_id}")
-        if mode == "paired" and frame_rate is None:
-            raise SubtitlerError(f"Paired editorial source lacks a frame rate: {source_id}")
-        if mode == "paired" and abs(source["audio_duration_ms"] - source["visual_duration_ms"]) > (10.0 / frame_rate) * 1000.0 + 1.0:
-            raise SubtitlerError(f"Paired editorial source exceeds the 10-frame sync tolerance: {source_id}")
+        if mode == "paired":
+            if frame_rate is None:
+                raise SubtitlerError(f"Paired editorial source lacks a frame rate: {source_id}")
+            drift_ms = abs(source["audio_duration_ms"] - source["visual_duration_ms"])
+            if drift_ms > (10.0 / frame_rate) * 1000.0 + 1.0:
+                raise SubtitlerError(f"Paired editorial source exceeds the 10-frame sync tolerance: {source_id}")
         stages = source.get("stages")
         if not isinstance(stages, dict) or set(stages) != set(CHECKPOINT_STAGES):
             raise SubtitlerError(f"Editorial source stages are invalid: {source_id}")

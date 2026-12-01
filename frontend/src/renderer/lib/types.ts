@@ -1,5 +1,24 @@
 import type { MediaTag } from "../../shared/mediaTags";
 export type WorkflowName = "local" | "hosted" | "hosted-long-stream";
+export type AutoEditPreflightOptions = { codexHome?: string };
+export type AutoEditPreflightResult = {
+  ready: boolean;
+  providers: Record<string, { status: string; detail: string; remediation: string }>;
+  codex_home: string;
+};
+export type AutoEditOutputs = { exo_path: string; narration_exo_paths: string[] };
+export type AutoEditCheckpointView = {
+  workspace: string;
+  output: string;
+  status: "pending" | "running" | "interrupted" | "paused_provider" | "blocked" | "complete";
+  stages: Record<string, "pending" | "running" | "blocked" | "complete">;
+  outputs: Partial<AutoEditOutputs>;
+  compatible: boolean;
+};
+export type AutoEditProgress =
+  | { status: "running"; checkpoint: string; workspace: string }
+  | { status: "running" | "complete" | "reused" | "blocked"; stage: string }
+  | ({ status: "complete" } & AutoEditOutputs);
 export type EditorialCheckpointSummary = {
   path: string;
   title: string;
@@ -40,6 +59,7 @@ export type AppSettings = {
   appLocale: AppLocale;
   pythonPath: string;
   envFile: string;
+  codexHome?: string;
   lastInputPath: string;
   lastOutputDir: string;
   lastSidecarDir: string;
@@ -351,9 +371,10 @@ export type RunRequest = {
   cutSilenceEncoderPreset: CutSilenceEncoderPreset;
   silencePreviewHeight: 240 | 360 | 480 | 720;
   silencePreviewFps: 4 | 8 | 12 | 24;
-  editorialProject?: EditorialProjectRequest;
+  editorialProject?: AutoEditProjectRequest;
   editorialCheckpoint?: string;
-  editorialCheckpointSources?: EditorialSourceSelection[];
+  editorialCheckpointSources?: AutoEditSourceSpec[];
+  editorialOutputPath?: string;
   editorialRestartFrom?: EditorialRestartMode;
   editorialExtend?: boolean;
 };
@@ -413,6 +434,10 @@ export type EditorialProjectRequest = {
   processingLocale?: AppLocale;
 };
 
+export type AutoEditSourceSpec = Pick<EditorialSourceSelection, "mode" | "visualPath" | "audioPath">
+  & Partial<EditorialSourceSelection>;
+export type AutoEditProjectRequest = { titleOrGame: string; sources: AutoEditSourceSpec[] } & Partial<Omit<EditorialProjectRequest, "sources">>;
+
 export type EditorialCheckpointInspection = {
   project_id: string;
   artifact_status: string;
@@ -428,13 +453,27 @@ export type EditorialCheckpointInspection = {
   artifact_versions: Record<EditorialRestartBoundary, number>;
   current_versions: Record<EditorialRestartBoundary, number>;
   project_request: EditorialProjectRequest;
+  auto_edit?: AutoEditCheckpointView;
+};
+
+export type EditorialCheckpointStatus = {
+  project_id: string;
+  status: string;
+  pipeline_versions: Record<string, number>;
+  sources: Array<{
+    source_id: string; order: number; name: string; media_mode: "single" | "paired";
+    audio_name: string; visual_name: string; status: string; stages: Record<string, string>;
+  }>;
+  unresolved_sources: Array<{ source_id: string; role: "audio" | "visual"; path: string; reason: string }>;
+  auto_edit?: AutoEditCheckpointView;
 };
 
 export type RunEvent =
   | { type: "started"; runId: string; commandPreview: string; startedAt: string }
   | { type: "stdout"; runId: string; text: string }
   | { type: "stderr"; runId: string; text: string }
-  | { type: "exit"; runId: string; code: number | null; signal: string | null; elapsedMs: number; cancelled: boolean }
+  | { type: "exit"; runId: string; code: number | null; signal: string | null; elapsedMs: number; cancelled: boolean; interrupted?: boolean }
+  | { type: "auto-edit-progress"; runId: string; progress: AutoEditProgress }
   | { type: "error"; runId: string; message: string }
   | { type: "silence-candidates"; runId: string; workflow: WorkflowName; candidates: SilenceCutCandidate[] }
   | { type: "silence-review-required"; runId: string; reviewId: string; candidates: SilenceCutCandidate[] }

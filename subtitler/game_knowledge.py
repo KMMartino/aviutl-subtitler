@@ -11,6 +11,7 @@ from .errors import SubtitlerError
 from .artifact_io import write_json_artifact
 from .editorial_locale import editorial_locale, output_language_instruction
 from .game_wiki import game_title_matches
+from .game_reference_terms import lookup_reference_terms
 
 
 GAME_KNOWLEDGE_SCHEMA_VERSION = 2
@@ -65,6 +66,32 @@ def load_game_profile(path: Path | None, title: str) -> dict[str, Any]:
     return _empty_profile(title)
 
 
+def update_public_terminology(
+    path: Path, title: str, *, sources: list[str] | None = None, source_title: str = "",
+) -> dict[str, Any]:
+    """Fetch and store public term evidence independently of a media or model run."""
+    if not title.strip():
+        raise ValueError("A game title is required")
+    terminology = lookup_reference_terms(title, sources, source_title=source_title)
+    if terminology["status"] != "complete":
+        return terminology
+    store = _load_store(path)
+    key = normalize_game_key(title)
+    profile = next((item for item in store["games"] if isinstance(item, dict) and item.get("key") == key), None)
+    if profile is None:
+        profile = _empty_profile(title)
+        profile["last_used_at_utc"] = datetime.now(timezone.utc).isoformat()
+        store["games"].append(profile)
+    reference = profile.get("reference_context")
+    profile["reference_context"] = dict(reference if isinstance(reference, dict) else {}, terminology=terminology)
+    write_json_artifact(path, store, indent=2)
+    return terminology
+
+
+def _reference_summary(reference: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in reference.items() if key != "terminology"}
+
+
 def update_game_profile(
     *,
     path: Path | None,
@@ -96,7 +123,7 @@ Temporal transition bursts:
 {json.dumps(temporal_bursts, ensure_ascii=False, separators=(',', ':'))[:20000]}
 
 Bounded public reference context (may be unavailable or imperfect; prefer recording evidence on conflict):
-{json.dumps(reference_context or {}, ensure_ascii=False, separators=(',', ':'))[:6000]}
+{json.dumps(_reference_summary(reference_context or {}), ensure_ascii=False, separators=(',', ':'))[:6000]}
 
 Rules:
 - Merge useful existing knowledge with supported new findings.
@@ -150,11 +177,13 @@ Completion: every existing claim has been retained, revised, or removed based on
 
 
 def game_profile_context(profile: dict[str, Any], *, max_characters: int = 9000) -> str:
-    knowledge = profile.get("knowledge") if isinstance(profile.get("knowledge"), dict) else {}
+    raw_knowledge = profile.get("knowledge")
+    knowledge = raw_knowledge if isinstance(raw_knowledge, dict) else {}
     compact = {field: _bounded_strings(knowledge.get(field)) for field in GAME_KNOWLEDGE_FIELDS}
-    reference = profile.get("reference_context") if isinstance(profile.get("reference_context"), dict) else {}
+    raw_reference = profile.get("reference_context")
+    reference = raw_reference if isinstance(raw_reference, dict) else {}
     return json.dumps(
-        {"learned": compact, "public_reference": reference},
+        {"learned": compact, "public_reference": _reference_summary(reference)},
         ensure_ascii=False,
         separators=(",", ":"),
     )[:max_characters]
@@ -175,7 +204,8 @@ def _normalized_profile(value: dict[str, Any], fallback_title: str) -> dict[str,
     profile["key"] = normalize_game_key(str(value.get("title") or fallback_title))
     profile["title"] = str(value.get("title") or fallback_title).strip()
     profile["revision"] = max(0, int(value.get("revision") or 0))
-    knowledge = value.get("knowledge") if isinstance(value.get("knowledge"), dict) else {}
+    raw_knowledge = value.get("knowledge")
+    knowledge = raw_knowledge if isinstance(raw_knowledge, dict) else {}
     profile["knowledge"] = {field: _bounded_strings(knowledge.get(field)) for field in GAME_KNOWLEDGE_FIELDS}
     profile["reference_context"] = (
         value.get("reference_context") if isinstance(value.get("reference_context"), dict) else {}
@@ -194,6 +224,11 @@ def _normalized_profile(value: dict[str, Any], fallback_title: str) -> dict[str,
             "rejected_page_title": str(reference.get("page_title") or ""),
             "rejected_profile_revision": profile["revision"],
         }
+        terminology = reference.get("terminology")
+        if isinstance(terminology, dict) and game_title_matches(
+            fallback_title, str(terminology.get("game_title") or "")
+        ):
+            profile["reference_context"]["terminology"] = terminology
     return profile
 
 

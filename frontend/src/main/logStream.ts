@@ -5,19 +5,8 @@ import { stripVTControlCharacters } from "node:util";
 export function logStream(onLine: (line: string) => void) {
   const decoder = new StringDecoder("utf8");
   let pending = "";
-  const repeatedFoldingWarnings = new Map<string, number>();
   function emit(line: string) {
-    const clean = stripVTControlCharacters(line);
-    // Keep the first diagnostic for each session/node, and count exact repeats.
-    // Other warnings and all errors always remain visible.
-    const folding = clean.match(/\[W:onnxruntime:([^\]]*)\] (Could not find a CPU kernel and hence can't constant fold Mul node 'node_mul_164')\s*$/);
-    if (folding) {
-      const key = `${folding[1]}: ${folding[2]}`;
-      const count = repeatedFoldingWarnings.get(key);
-      repeatedFoldingWarnings.set(key, (count ?? 0) + 1);
-      if (count !== undefined) return;
-    }
-    onLine(clean);
+    onLine(stripVTControlCharacters(line));
   }
   function drain() {
     let newline = pending.indexOf("\n");
@@ -37,10 +26,6 @@ export function logStream(onLine: (line: string) => void) {
       drain();
       if (pending) emit(pending);
       pending = "";
-      for (const [warning, count] of repeatedFoldingWarnings) {
-        if (count > 1) onLine(`ONNX Runtime: ${count - 1} repeated warning(s): ${warning}\n`);
-      }
-      repeatedFoldingWarnings.clear();
     },
   };
 }

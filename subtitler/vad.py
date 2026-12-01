@@ -78,9 +78,16 @@ def _speech_probabilities(
 
     window_size_samples = 512 if sample_rate == 16000 else 256
     model.reset_states()
+    # Refresh recurrent context without replaying audio or splitting the output
+    # timeline. Long uninterrupted inference can suppress brief real speech.
+    reset_stride_samples = 30 * sample_rate
+    next_reset_sample = reset_stride_samples
     probabilities: list[float] = []
     audio_length_samples = len(audio_tensor)
     for current_start_sample in range(0, audio_length_samples, window_size_samples):
+        if current_start_sample >= next_reset_sample:
+            model.reset_states()
+            next_reset_sample += reset_stride_samples
         chunk = audio_tensor[current_start_sample : current_start_sample + window_size_samples]
         if len(chunk) < window_size_samples:
             chunk = torch.nn.functional.pad(chunk, (0, int(window_size_samples - len(chunk))))

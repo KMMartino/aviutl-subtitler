@@ -10,6 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from .config import openai_model_available
 from .errors import ModelLoadError, TranscriptionError
 from .glossary import GlossaryEntry
 from .hosted_http import request_json, request_json_bytes
+from .model_request_budget import ModelRequestBudget
 from .models import AlignedToken, AudioChunk, TranscriptChunk
 from .model_prompts import TRANSCRIPTION_SYSTEM_PROMPT
 from .transcriber import (
@@ -368,6 +370,7 @@ def _delete_gemini_file(file_uri: str, api_key: str) -> None:
 
 
 class OpenAITranscriber:
+    request_budget: ModelRequestBudget | None = None
     provider = "openai"
 
     def __init__(
@@ -430,18 +433,20 @@ class OpenAITranscriber:
         wav_path: Path,
         fields: dict[str, str | list[str]],
     ) -> dict[str, Any]:
-        return _request_multipart(
-            "https://api.openai.com/v1/audio/transcriptions",
-            self.api_key,
-            fields,
-            "file",
-            wav_path,
-            TranscriptionError,
-            f"OpenAI transcription failed for chunk {chunk.index}",
-            timeout_sec=_hosted_transcription_timeout(chunk, str(fields.get("model") or self.model), self.timeout_scale),
-            malformed_error_type=MalformedTranscriptionResponse,
-            dead_request_error_type=DeadTranscriptionRequest,
-        )
+        budget = self.request_budget
+        with budget.slot("hosted_transcription") if budget is not None else nullcontext():
+            return _request_multipart(
+                "https://api.openai.com/v1/audio/transcriptions",
+                self.api_key,
+                fields,
+                "file",
+                wav_path,
+                TranscriptionError,
+                f"OpenAI transcription failed for chunk {chunk.index}",
+                timeout_sec=_hosted_transcription_timeout(chunk, str(fields.get("model") or self.model), self.timeout_scale),
+                malformed_error_type=MalformedTranscriptionResponse,
+                dead_request_error_type=DeadTranscriptionRequest,
+            )
 
     def _record_usage(self, data: dict[str, Any], chunk: AudioChunk, model: str | None = None) -> None:
         usage = data.get("usage") or {}

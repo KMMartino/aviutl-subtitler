@@ -98,6 +98,7 @@ def backend_result_to_aligned_chunks(result: BackendTranscriptResult) -> list[Al
                 start=float(token.start),
                 end=float(token.end),
                 kind=token.kind,
+                metadata=dict(token.metadata),
             )
             for token in segment.tokens
             if token.text.strip() and token.start is not None and token.end is not None

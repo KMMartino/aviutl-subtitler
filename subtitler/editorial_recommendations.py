@@ -132,7 +132,7 @@ def generate_recommendations(project: dict[str, Any], workspace: Path, settings:
     revision = content_digest(identity)
     store = OperationStore(workspace / 'recommendation-operations' / revision, revision, usage)
     provider = provider or HostedInspectionProvider(usage, workspace / 'recommendation-requests')
-    model = str(settings.get('recommendation_model', 'gpt-5.6-terra'))
+    model = str(settings.get('recommendation_model', 'gpt-6-sol'))
     assessments = []
     for source in catalog:
         for activity in source['activities']:

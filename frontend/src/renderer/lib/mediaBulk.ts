@@ -1,5 +1,30 @@
 import type { MediaAssetAnalysisEstimate, MediaAssetListRequest, MediaAssetListResult, MediaAssetSummary, MediaBulkAnalysisPlan } from "./types";
 
+// Operating cap, not an API quota: request/token limits depend on the account and model.
+export const MEDIA_BULK_CONCURRENCY = 32;
+
+export async function runBulkAnalysis<T>(
+  assetIds: string[],
+  analyze: (assetId: string) => Promise<T>,
+  onSettled: (assetId: string, result: PromiseSettledResult<T>) => void,
+  shouldStop: () => boolean,
+): Promise<void> {
+  const ids = [...new Set(assetIds)];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(MEDIA_BULK_CONCURRENCY, ids.length) }, async () => {
+    while (next < ids.length && !shouldStop()) {
+      const assetId = ids[next++];
+      let result: PromiseSettledResult<T>;
+      try {
+        result = { status: "fulfilled", value: await analyze(assetId) };
+      } catch (reason) {
+        result = { status: "rejected", reason };
+      }
+      onSettled(assetId, result);
+    }
+  }));
+}
+
 export function canAnalyzeAsset(asset: MediaAssetSummary): boolean {
   return asset.availability === "active" && asset.analysisState !== "analyzing";
 }

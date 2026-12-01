@@ -26,6 +26,16 @@ References:
 
 ## 2. Separate gameplay-audio analysis
 
+### Evidence from reviewer requests — 2026-11-04
+
+Kai explicitly identified game-side audio handling as a missing quality component to retain for future work. Existing gameplay energy cues do not provide semantic understanding of game dialogue or sounds; supplementary speech checks currently inspect the microphone track.
+
+The acquisition review requested gameplay audio at source1942000–1947050ms to determine whether a character's reply finishes before the proposed1943450ms departure. A subtitle still being visible cannot establish whether its spoken line is complete. This is a concrete use for bounded gameplay-dialogue inspection, separate from commentary transcription.
+
+Treat reviewers' evidence requests as useful signals for future collection improvements. Other observed needs include seeing the reaction after an attack, distinguishing a clear departure from an unresolved confrontation, and identifying the start of an item interaction. Prefer reusable, question-driven inspection over case-specific cut rules or blanket extra context. Preserve source range, audio channel, uncertainty, and the distinction between observed facts and editorial judgment. This note alone did not authorize implementation. The subsequent continuation implemented bounded, request-driven microphone/gameplay audio inspection; broader source-wide gameplay-audio analysis remains future work. Native audio queries must not reveal the expected quoted line: a runtime comparison exposed quote-primed microphone hallucination, corrected by independent listening.
+
+Separate engineering defect: performance review can return a valid missing-context request, but its caller currently requires a finished plan before routing that request. The requested evidence is legitimate; stopping instead of invoking the existing resolver was a control-flow bug. Both performance-request routing and evidence collection for requests inside the editable scope were implemented and verified in the subsequent continuation.
+
 When paired recordings contain audio in both files, retain facecam audio as the speech source and analyze gameplay audio as an independent structural signal. Useful evidence includes:
 
 - boss music and battle-state transitions;
@@ -155,6 +165,16 @@ References:
 - https://www.scenedetect.com/docs/latest/
 - https://github.com/soCzech/TransNetV2
 
+### Deferred cutscene-detection accuracy check
+
+Treat cutscene detection as adequate for the current partitioning work. Later, sample opening, middle and ending footage against the original gameplay. Include real cutscenes, brief scripted camera changes during gameplay and returns to player control. Measure missed scenes, false positives and edge timing. Record visual edge accuracy separately from ownership boundaries shifted to preserve dialogue or transitions.
+
+### Deferred creator-speech references to gameplay
+
+Use Luna to group passages about the same referent and Decider v1.3 to propose links. Keep the gameplay and connected-thought timelines independent. Preserve the broader event card for encounter context and use short source-frame-backed moments to narrow a supported link or supply missing evidence just before or after the remark. Keep relevant game dialogue available for mismatched transcript terms. Expose links as optional editorial evidence.
+
+Start with the seven viewer checks in review 367 and the subsequent source-moment experiment. Measure whether the shortlist contains the right event separately from whether Decider selects it and how tightly the selected range captures it. Cover the door interaction, continuous enemy reveal, next-wave arrival, castle dialogue, and fire reaction. When the specific action is unclear, preserve abstention. Compare runtime and cost for targeted visual inspection before enabling it in the default experimental run.
+
 ## 12. AviUtl-shaped horizontal story timeline
 
 Present the factual event and story graph in the HTML report as a horizontal, time-scaled timeline that mirrors the AviUtl project layout. Keep the same lane ordering, category colors, source offsets, event spans, and setup/payoff thread identifiers used by the generated EXO so the browser view and editing timeline remain directly comparable.
@@ -248,6 +268,16 @@ The August 28 comparison already used transcript cut nomination, visual review, 
 The proposed change is unified multimodal keep/remove judgment, candidate coverage of spoken and unspoken material, inspection of actual resulting joins, and deterministic dependency enforcement. A strong judge sees original evidence instead of only weak-model recommendations. Specific missing evidence triggers another inspection; generic concern that something might matter does not justify unlimited preservation or repeated debate.
 
 Evaluate against the current silence-only output and preserved failures. Measure meaningful quiet moments rescued, useful spoken cuts found, damaging removals, bad joins, and creator correction time. A system that keeps everything must fail the usefulness criterion. Retain ordinary passages and another recording/game as holdouts; lower the model tier only after it preserves these outcomes at lower cost.
+
+## 16. Extend spoken topics to connected visual events
+
+Added 2026-10-16. Deferred by agreement: this is a moderate feature, beyond the requested threshold of a pretty easy improvement.
+
+Anchor each topic in its aligned spoken words, then compare nearby visual evidence with the topic. When that evidence establishes the same connected event, extend the topic marker earlier, later, or both to cover the connected visual segment. For example, a comment about an archer's range could include the attack that prompted it. The archer merely remaining visible is insufficient reason to keep extending the topic.
+
+Reuse the existing visual observations and scene graph where adequate. Preserve the spoken interval separately from the inferred visual extent, and pass the same expanded topic interval to editorial models and exported markers. Do not change speech alignment to achieve visual coverage.
+
+Before adoption, test representative examples for missed context, unrelated footage absorbed into a topic, and boundaries between adjacent events. The intended result is fuller coverage of the connected visual event without bringing back the inflated or conflated topic spans fixed by the alignment work.
 
 ## Suggested experiments and priorities
 

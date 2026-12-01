@@ -2,9 +2,11 @@
 
 ## Communication
 
+Use concise prose or lists, never tables in chat.
+
 Respond in the language used by the user's latest prompt. Follow an explicit request for a different response language when provided.
 
-Write documents intended for the user's review in HTML and provide links to the HTML files. Internal and agent-facing documents may remain Markdown.
+Present reports, findings, explanations, and results directly in chat. Consolidate and prioritize the information so it fits concisely in the conversation. Create an external report file in any format only when the user explicitly requests or approves it. If essential detail cannot reasonably fit in chat after consolidation, explain that before creating a file and wait for the user's explicit approval. Internal or agent-facing documents must not be used to bypass this reporting rule.
 
 ## Verification
 
@@ -33,6 +35,10 @@ EXO-only styling or layout changes:
 ```
 
 Write tests for observable program behavior. Use existing implementation and configuration as the source of truth for mechanics.
+
+## Experimental Editorial Harness
+
+Before running editorial tests on supplied videos, composing a custom analysis/editing workflow, or changing harness components, read [the agent harness guide](testing-grounds/editorial-runner/AGENT_GUIDE.md). It covers source binding, reusable component contracts, custom orchestration, evidence reuse, and verification. The experimental backend is separate from the production backend.
 
 ## Hosted Model Evaluations
 

@@ -208,9 +208,8 @@ export default function App() {
   );
   const editorialMapEnabled = workflow === "hosted-long-stream";
   const editorialReady = !editorialMapEnabled || Boolean(
-    editorialResumeCheckpoint || (editorialProject.sources.length
-    && editorialProject.sources.every((source) => source.roleConfirmed)
-)
+    editorialResumeCheckpoint || (editorialProject.sources.length === 1
+      && editorialProject.sources[0].roleConfirmed && editorialProject.titleOrGame.trim())
   );
   const projectDownloadLocation = creatorProject ? joinPath(creatorProject.directory, "Sources") : t("input.newProjectDownload", { path: defaultProjectDirectory });
   const pendingDownload = extraction ? momentDownload : subtitleDownload;
@@ -230,6 +229,7 @@ export default function App() {
     : runtimeStatus && (!runtimeStatus.python.ready || !runtimeStatus.python.requirementsInstalled) ? t("run.pythonBlocked")
     : missingHostedKey ? t("run.hostedBlocked")
     : workflow === "local" && (localModelStatus?.installed === false || pathStatus.llamaServer?.exists === false) ? t("run.localBlocked")
+    : !extraction && editorialMapEnabled && !editorialResumeCheckpoint && editorialProject.sources.length > 1 ? t("run.autoEditSingleSource")
     : !reviewedEditorialProject && runtimeStatus?.ffmpeg.ready === false ? t("run.ffmpegBlocked")
     : !reviewedEditorialProject && (extraction || !editorialMapEnabled) && coreSettings?.alignment?.offlineModelCache && runtimeStatus && !alignmentReady ? t("run.alignmentBlocked")
     : renderCutVideo && !probingEncoders && selectedEncoderProbe?.available === false ? t("run.encoderBlocked")
@@ -579,12 +579,16 @@ export default function App() {
       replaceLogs(`$ ${event.commandPreview}\n`);
     } else if (event.type === "stdout" || event.type === "stderr") {
       appendLog(event.text);
+    } else if (event.type === "auto-edit-progress") {
+      const { progress } = event;
+      if ("stage" in progress) appendLog(`${progress.stage.replaceAll("_", " ")} · ${progress.status}\n`);
     } else if (event.type === "exit") {
       const directory = creatorProjectRef.current?.directory;
       if (directory) void window.subtitler.openProject(directory).then((project) => { creatorProjectRef.current = project; setCreatorProject(project); }).catch((error: unknown) => setNotice(String(error)));
       setElapsedMs(event.elapsedMs);
-      setRunState(event.cancelled ? "cancelled" : event.code === 0 ? "succeeded" : "failed");
-      if (!event.cancelled && event.code === 0) appendLog("\nRun complete.\n");
+      setRunState(event.cancelled || event.interrupted ? "cancelled" : event.code === 0 ? "succeeded" : "failed");
+      if (event.interrupted) appendLog(`\n${t("run.autoEditInterrupted")}\n`);
+      else if (!event.cancelled && event.code === 0) appendLog("\nRun complete.\n");
       setActiveRunId("");
       setSilenceReview(null);
       setBrollReview(null);

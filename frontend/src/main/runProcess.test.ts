@@ -2,6 +2,7 @@ import { terminateProcessTree } from "./processTree";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RunRequest } from "../renderer/lib/types";
 
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -14,12 +15,13 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 vi.mock("./python", () => ({
-  buildRunCommand: () => ({
+  buildRunCommand: (_paths: unknown, _python: string, request: RunRequest) => ({
     command: "python.exe",
     args: ["fixture.py"],
     cwd: "C:/fixture",
     env: {},
     preview: "python.exe fixture.py",
+    autoEdit: Boolean(request.editorialCheckpoint),
   }),
 }));
 
@@ -61,6 +63,56 @@ describe("workflow process lifecycle", () => {
     const events = send.mock.calls.map((call) => call[1]);
     expect(events.filter((event) => event.type === "stderr").map((event) => event.text)).toEqual(["警告\n", "last error"]);
     expect(events.at(-1).type).toBe("exit");
+  });
+
+  it("emits auto-edit progress and treats exit code 2 as a resumable interruption", () => {
+    const child = new FixtureChild();
+    mocks.spawn.mockReturnValue(child);
+    const send = vi.fn();
+    const onFinish = vi.fn();
+    const request = { editorialCheckpoint: "C:/media/checkpoint.json" } as RunRequest;
+    const { runId } = startRun(fixtureWindow(send) as never, {} as never, "python.exe", request, { onFinish });
+    const records = [
+      { status: "running", checkpoint: request.editorialCheckpoint, workspace: "C:/media/workspace" },
+      { stage: "source_evidence", status: "reused" },
+      { stage: "local_planning", status: "running" },
+    ];
+    const output = `Preflight passed.\n${records.map((record) => JSON.stringify(record)).join("\n")}`;
+    child.stdout.emit("data", Buffer.from(output.slice(0, 32)));
+    child.stdout.emit("data", Buffer.from(output.slice(32)));
+    child.emit("close", 2, null);
+    expect(send.mock.calls.slice(1).map((call) => call[1])).toEqual([
+      { type: "stdout", runId, text: "Preflight passed.\n" },
+      ...records.map((progress) => ({ type: "auto-edit-progress", runId, progress })),
+      expect.objectContaining({ type: "exit", code: 2, cancelled: false, interrupted: true }),
+    ]);
+    expect(onFinish).toHaveBeenCalledWith(runId, "cancelled");
+  });
+
+  it("keeps exit code 2 as a failure for other workflows", () => {
+    const child = new FixtureChild();
+    mocks.spawn.mockReturnValue(child);
+    const send = vi.fn();
+    const onFinish = vi.fn();
+    const { runId } = startRun(fixtureWindow(send) as never, {} as never, "python.exe", {} as RunRequest, { onFinish });
+    child.emit("close", 2, null);
+    expect(send.mock.lastCall?.[1]).not.toHaveProperty("interrupted");
+    expect(onFinish).toHaveBeenCalledWith(runId, "failed");
+  });
+
+  it("emits the auto-edit export paths before a successful exit", () => {
+    const child = new FixtureChild();
+    mocks.spawn.mockReturnValue(child);
+    const send = vi.fn();
+    const request = { editorialCheckpoint: "C:/media/checkpoint.json" } as RunRequest;
+    const { runId } = startRun(fixtureWindow(send) as never, {} as never, "python.exe", request);
+    const progress = { status: "complete", exo_path: "C:/media/output.exo", narration_exo_paths: ["C:/media/narration.exo"] };
+    child.stdout.emit("data", Buffer.from(`${JSON.stringify(progress)}\n`));
+    child.emit("close", 0, null);
+    expect(send.mock.calls.slice(1).map((call) => call[1])).toEqual([
+      { type: "auto-edit-progress", runId, progress },
+      expect.objectContaining({ type: "exit", code: 0, cancelled: false }),
+    ]);
   });
 
   beforeEach(() => {

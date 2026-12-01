@@ -1,0 +1,43 @@
+{
+  "name": "subtitler-frontend-v2",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Studio UI (v2) for SubUtl: Auto-Edit, Subtitles, Moments and Library",
+  "author": "Kai Martino",
+  "license": "SEE LICENSE IN ../LICENSE.txt",
+  "main": "dist-electron/main/main.js",
+  "scripts": {
+    "postinstall": "node node_modules/electron/install.js",
+    "stage": "node scripts/stage-electron.mjs",
+    "dev": "vite",
+    "electron": "node scripts/launch-electron.mjs --no-vite",
+    "start": "node scripts/launch-electron.mjs",
+    "typecheck": "node scripts/stage-electron.mjs && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "lint": "eslint src",
+    "format:check": "prettier --check package.json tsconfig.json tsconfig.node.json vite.config.ts vitest.config.ts scripts/*.mjs",
+    "quality": "npm run typecheck && npm run lint && npm run format:check",
+    "build": "node scripts/stage-electron.mjs && vite build && tsc -p tsconfig.node.json",
+    "test": "node scripts/stage-electron.mjs && vitest run"
+  },
+  "dependencies": {
+    "@electron-internal/extract-zip": "1.0.5",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "6.0.3",
+    "electron": "43.1.0",
+    "eslint": "10.0.1",
+    "globals": "17.7.0",
+    "prettier": "3.9.5",
+    "typescript": "6.0.2",
+    "typescript-eslint": "8.63.0",
+    "vite": "8.1.4",
+    "vitest": "4.1.11"
+  }
+}

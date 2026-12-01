@@ -4,6 +4,18 @@ import { spawn, spawnSync } from "node:child_process";
 import { runtimePaths, type RuntimePaths } from "./paths";
 import { downloadVerifiedArtifact, writeArtifactMetadata } from "./artifactIntegrity";
 import { extractZipArchive } from "./archiveExtractor";
+import { AsyncCache } from "./asyncCache";
+
+const libraryCommands = new AsyncCache<FfmpegStatus>(30_000);
+
+export async function resolveLibraryFfmpegCommand(binary: "ffmpeg" | "ffprobe", paths: RuntimePaths): Promise<string> {
+  const status = await libraryCommands.get(`${paths.managedFfmpegRoot}:${process.env.PATH}`, async () => {
+    const result = await getFfmpegStatus(paths);
+    if (!result.ready) throw new Error(result.error);
+    return result;
+  });
+  return binary === "ffmpeg" ? status.ffmpegPath : status.ffprobePath;
+}
 
 export type FfmpegStatus = {
   source: "path" | "managed" | "missing";

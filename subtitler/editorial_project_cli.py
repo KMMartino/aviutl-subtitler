@@ -59,7 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--checkpoint", required=True)
     start.add_argument("--source", action="append", default=[])
     start.add_argument("--source-spec", action="append", default=[])
-    start.add_argument("--title", default="Recording")
+    start.add_argument("--title")
     start.add_argument("--objective", default="Silence markers")
     start.add_argument("--target-min-sec", type=float, default=60)
     start.add_argument("--target-max-sec", type=float, default=60)
@@ -72,6 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = commands.add_parser("run", help="Resume local silence detection from a checkpoint")
     _add_run_arguments(run, include_checkpoint=True)
+    run.add_argument("--source", action="append", default=[])
+    run.add_argument("--title")
+
+    preflight = commands.add_parser("preflight", help="Check auto-edit providers without running inference")
+    _add_provider_arguments(preflight)
 
     status = commands.add_parser("status", help="Print resumable project status as JSON")
     status.add_argument("--checkpoint", required=True)
@@ -79,6 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     inspect = commands.add_parser("inspect", help="Inspect checkpoint compatibility and reuse choices")
     inspect.add_argument("--checkpoint", required=True)
     inspect.add_argument("--source-spec", action="append", default=[])
+    inspect.add_argument("--source")
 
     relink = commands.add_parser("relink", help="Relink one moved source after fingerprint verification")
     relink.add_argument("--checkpoint", required=True)
@@ -100,12 +106,48 @@ def build_parser() -> argparse.ArgumentParser:
     narrate.add_argument("--output-checkpoint", required=True)
     narrate.add_argument("--env-file", required=True)
     narrate.add_argument("--workspace", required=True)
+    select = commands.add_parser("select-edit", help="Opt-in edits from frozen evidence; keep, remove or narrate")
+    select.add_argument("--checkpoint", required=True)
+    select.add_argument("--workspace", required=True)
+    select.add_argument("--specification", required=True)
+    select.add_argument("--env-file", required=True)
+    select.add_argument("--model", choices=("gpt-6-luna", "gpt-6-sol"), default="gpt-6-sol")
+    select.add_argument("--restart-from", choices=("compatible",), default="compatible")
+    select.add_argument("--reuse-requests", help="Replay identical preserved provider responses without new charges")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command == "preflight":
+            from .auto_edit.preflight import preflight_auto_edit
+
+            result = preflight_auto_edit(
+                Path(args.env_file) if args.env_file else project_root() / ".env",
+                Path(args.codex_home) if args.codex_home else None,
+                args.ffmpeg,
+            )
+            print(json.dumps(result, ensure_ascii=True))
+            return 0
+        if args.command in {"start", "run"}:
+            from .auto_edit.bridge import is_managed_checkpoint, launch
+
+            if args.auto_edit or args.output or args.codex_home or args.ffmpeg or is_managed_checkpoint(Path(args.checkpoint)):
+                return launch(args)
+            args.env_file = args.env_file or str(project_root() / ".env")
+        if args.command == "select-edit":
+            from .auto_edit.bridge import is_managed_checkpoint
+            from .editorial_selection import run_selection
+            from .env import load_env_file
+            if is_managed_checkpoint(Path(args.checkpoint)):
+                raise SubtitlerError("Use run to resume an auto-edit checkpoint.")
+            load_env_file(Path(args.env_file))
+            result = run_selection(Path(args.checkpoint).resolve(), Path(args.workspace).resolve(),
+                                   Path(args.specification).resolve(), args.model,
+                                   Path(args.reuse_requests).resolve() if args.reuse_requests else None)
+            print(f"Selection complete: ${result['api_cost_usd']:.4f}; {len(result['windows'])} preview pairs")
+            return 0
         if args.command == "narrate":
             from .editorial_narration import apply_narration, generate_narration
             from .editorial_exo import write_editorial_exo_parts
@@ -155,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     except EditorialRunInterrupted as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
-    except SubtitlerError as exc:
+    except (SubtitlerError, OSError, json.JSONDecodeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -174,7 +216,7 @@ def _initialize(args: argparse.Namespace) -> int:
     project = create_editorial_project(
         sources,
         EditorialProjectOptions(
-            title_or_game=args.title.strip() or sources[0].path.stem,
+            title_or_game=("Recording" if args.title is None else args.title.strip() or sources[0].path.stem),
             objective=args.objective.strip() or "Silence markers",
             target_duration_min_ms=round(args.target_min_sec * 1000),
             target_duration_max_ms=round(args.target_max_sec * 1000),
@@ -254,6 +296,11 @@ def _run(args: argparse.Namespace) -> int:
 
 def _status(args: argparse.Namespace) -> int:
     project = load_editorial_checkpoint(Path(args.checkpoint).resolve())
+    if "auto_edit" in project:
+        from .auto_edit.bridge import checkpoint_status
+
+        print(json.dumps(checkpoint_status(project), ensure_ascii=True))
+        return 0
     payload = {
         "project_id": project["project_id"],
         "status": project["editorial_map"]["status"],
@@ -283,6 +330,15 @@ def _status(args: argparse.Namespace) -> int:
 def _inspect(args: argparse.Namespace) -> int:
     project = load_editorial_checkpoint(Path(args.checkpoint).resolve())
     source_specs = _decode_source_specs(args.source_spec) or None
+    if args.source:
+        if source_specs:
+            raise SubtitlerError("Choose either --source or --source-spec.")
+        source_specs = [{"mode": "single", "visualPath": args.source, "audioPath": args.source}]
+    if "auto_edit" in project:
+        from .auto_edit.bridge import inspect_checkpoint
+
+        print(json.dumps(inspect_checkpoint(project, source_specs), ensure_ascii=True))
+        return 0
     print(json.dumps(inspect_editorial_resume(project, source_specs), ensure_ascii=False))
     return 0
 
@@ -290,6 +346,8 @@ def _inspect(args: argparse.Namespace) -> int:
 def _relink(args: argparse.Namespace) -> int:
     checkpoint = Path(args.checkpoint).resolve()
     project = load_editorial_checkpoint(checkpoint)
+    if "auto_edit" in project:
+        raise SubtitlerError("Auto-edit checkpoints require their original bound recording paths.")
     relink_editorial_source(project, args.source_id, Path(args.source), role=args.role)
     write_editorial_checkpoint(checkpoint, project)
     write_editorial_html(checkpoint.with_suffix(".html"), project)
@@ -298,7 +356,12 @@ def _relink(args: argparse.Namespace) -> int:
 
 
 def _apply_cuts(args: argparse.Namespace) -> int:
+    from .auto_edit.bridge import is_managed_checkpoint
+
     review_project = Path(args.review_project).resolve()
+    checkpoint = Path(args.checkpoint) if args.checkpoint else review_project.with_suffix(".json")
+    if is_managed_checkpoint(checkpoint):
+        raise SubtitlerError("Auto-edit already applies the selected cuts in its EXO. Use run to resume it.")
     workspace = (
         Path(args.workspace).resolve()
         if args.workspace
@@ -405,7 +468,9 @@ def _add_run_arguments(parser: argparse.ArgumentParser, *, include_checkpoint: b
         )
     parser.add_argument("--analysis", action="store_true", help="Run the shelved hosted editorial pipeline instead of local silence markers")
     parser.add_argument("--config", default=str(default_config_path("hosted-long-stream")))
-    parser.add_argument("--env-file", default=str(project_root() / ".env"))
+    _add_provider_arguments(parser)
+    parser.add_argument("--auto-edit", action="store_true", help="Use the subscription-backed auto-edit pipeline")
+    parser.add_argument("--output", help="Final auto-edit EXO path")
     parser.add_argument("--workspace")
     parser.add_argument("--report")
     parser.add_argument("--exo")
@@ -414,6 +479,12 @@ def _add_run_arguments(parser: argparse.ArgumentParser, *, include_checkpoint: b
     parser.add_argument("--game-knowledge-store")
     parser.add_argument("--transcript-artifact", action="append", default=[],
                         help="Reuse a complete transcript; repeat for multiple sources")
+
+
+def _add_provider_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--env-file")
+    parser.add_argument("--codex-home")
+    parser.add_argument("--ffmpeg", help="FFmpeg executable or its bin directory")
 
 
 def _decode_source_specs(raw_specs: list[str]) -> list[dict[str, object]] | None:

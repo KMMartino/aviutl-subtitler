@@ -15,7 +15,7 @@ from typing import Any, Callable, Iterator
 from .api_usage import ApiUsageLedger
 from .artifact_io import write_json_artifact
 from .config import load_workflow_config, validate_workflow_config
-from .evidence import TranscriptEvidence, VisualEvidence, load_transcript_evidence
+from .evidence import TranscriptEvidence, VisualEvidence, load_transcript_evidence, load_aligned_transcript_evidence
 from .editorial_analysis import (
     EDITORIAL_PROMPT_VERSION,
     analyze_editorial_source,
@@ -33,8 +33,8 @@ from .editorial_enrichment import (
 from .editorial_locale import locale_label
 from .editorial_guidance import project_brief
 from .operation_store import content_digest
-from .hosted_selection import select_hosted_models
 from .env import load_env_file
+from .hosted_selection import select_hosted_models
 from .errors import SubtitlerError
 from .game_knowledge import (
     game_profile_context,
@@ -44,6 +44,7 @@ from .game_knowledge import (
 from .glossary import load_glossary
 from .source_inspection import SourceInspectionRequest, inspect_recording
 from .game_wiki import game_title_matches, lookup_game_wiki
+from .game_reference_terms import VERSION as PUBLIC_TERMINOLOGY_VERSION, lookup_reference_terms
 from .editorial_visual import OpenAIEditorialVisualProvider
 from .visual_analysis import analyze_visual_windows
 from .media_analysis import (
@@ -51,7 +52,7 @@ from .media_analysis import (
     analyze_media,
 )
 from .subtitle_stage import build_refiner
-from .speech_editing import align_selected_phrases, clean_selected_subtitles, tighten_transcript_to_speech
+from .speech_editing import align_selected_phrases, clean_selected_subtitles
 from .transcript_document import load_transcript_document
 from .transcript_workflow import run_transcript_workflow
 
@@ -387,8 +388,8 @@ class HostedEditorialStageExecutor:
     def _model_config(self, role: str) -> dict[str, Any]:
         """Configure the same hosted process for analysis, synthesis, or cleanup."""
         model_default, reasoning_key, reasoning_default = {
-            "analysis": ("gpt-5.6-luna", "reasoning_effort", "medium"),
-            "director": ("gpt-5.6-terra", "director_reasoning_effort", "low"),
+            "analysis": ("gpt-6-luna", "reasoning_effort", "medium"),
+            "director": ("gpt-6-sol", "director_reasoning_effort", "low"),
             "subtitle_cleanup": ("gpt-5.6-luna", "subtitle_cleanup_reasoning_effort", "low"),
         }[role]
         config = json.loads(json.dumps(getattr(self, "config", {})))
@@ -515,6 +516,7 @@ class HostedEditorialStageExecutor:
             if isinstance(existing_profile.get("reference_context"), dict)
             else {}
         )
+        terminology = reference_context.get("terminology")
         if reference_context.get("status") != "complete" or not game_title_matches(
             str(project["title_or_game"]), str(reference_context.get("page_title") or "")
         ):
@@ -527,6 +529,10 @@ class HostedEditorialStageExecutor:
                 flush=True,
             )
             reference_context = lookup_game_wiki(str(project["title_or_game"]))
+        if (not isinstance(terminology, dict) or terminology.get("version") != PUBLIC_TERMINOLOGY_VERSION
+                or terminology.get("status") != "complete"):
+            terminology = lookup_reference_terms(str(project["title_or_game"]))
+        reference_context = dict(reference_context, terminology=terminology)
         contextual_profile = dict(existing_profile)
         contextual_profile["reference_context"] = reference_context
         print(
@@ -579,7 +585,7 @@ class HostedEditorialStageExecutor:
             result = visual_future.result()
             acoustic_events = acoustic_future.result()
         output = asdict(result)
-        bursts = {
+        bursts: dict[str, Any] = {
             "bursts": [],
             "cost_usd": 0.0,
             "prompt_version": "disabled-for-cutting-assistant",
@@ -597,8 +603,9 @@ class HostedEditorialStageExecutor:
         transcription = prior_outputs.get("transcription")
         transcript_excerpt: list[dict[str, Any]] = []
         if isinstance(transcription, dict):
-            evidence = load_transcript_evidence(
+            evidence = load_aligned_transcript_evidence(
                 Path(transcription["document_path"]),
+                Path(transcription["transcript_path"]),
             )
             transcript_excerpt = [asdict(item) for item in _representative_transcript(evidence)]
         usage = ApiUsageLedger()
@@ -671,12 +678,9 @@ class HostedEditorialStageExecutor:
         probe = prior_outputs.get("source_probe")
         if not isinstance(transcription, dict) or not isinstance(visual, dict) or not isinstance(probe, dict):
             raise SubtitlerError("Semantic analysis requires completed transcript, vision, and probe stages")
-        transcript = load_transcript_evidence(
+        transcript = load_aligned_transcript_evidence(
             Path(transcription["document_path"]),
-        )
-        transcript = tighten_transcript_to_speech(
-            transcript,
-            load_transcript_document(Path(transcription["transcript_path"])).speech_activity_ms(),
+            Path(transcription["transcript_path"]),
         )
         visuals = [
             VisualEvidence(

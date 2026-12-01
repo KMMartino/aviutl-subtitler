@@ -22,7 +22,7 @@ import type {
   WebAssetProbe,
 } from "../renderer/lib/types";
 import type { RuntimePaths } from "./paths";
-import { resolveFfmpegCommand } from "./ffmpegManager";
+import { resolveLibraryFfmpegCommand } from "./ffmpegManager";
 import { enumerateMediaDirectories, enumerateMediaFiles, inspectMediaFile } from "./mediaLibraryScanner";
 import { probeWebAsset, promoteStagedAsset, stageWebAsset, type YtDlpInvocation } from "./webAssetAcquisition";
 import { estimateMediaAssetAnalysis, runMediaAssetAnalysis } from "./mediaAssetAnalysis";
@@ -221,7 +221,7 @@ export class MediaLibraryService {
 
   async thumbnailPaths(assetIds: string[]): Promise<Record<string, string>> {
     const uniqueIds = [...new Set(assetIds)].slice(0, 100);
-    const ffmpeg = resolveFfmpegCommand("ffmpeg", this.paths);
+    const ffmpeg = await resolveLibraryFfmpegCommand("ffmpeg", this.paths);
     const thumbnailRoot = path.join(this.paths.mediaLibraryRoot, "thumbnails");
     const entries: Array<[string, string]> = [];
     await mapLimited(uniqueIds, 2, async (assetId) => {
@@ -342,7 +342,7 @@ export class MediaLibraryService {
         model,
         detail,
         envFile,
-        resolveFfmpegCommand("ffmpeg", this.paths),
+        await resolveLibraryFfmpegCommand("ffmpeg", this.paths),
         this.paths.bundledBackendRoot,
         scope,
         controller.signal,
@@ -412,7 +412,7 @@ export class MediaLibraryService {
           + "Remove frame-dump folders or add a narrower, non-recursive location.",
         );
       }
-      const ffprobe = resolveFfmpegCommand("ffprobe", this.paths);
+      const ffprobe = await resolveLibraryFfmpegCommand("ffprobe", this.paths);
       await mapLimited(files, 2, async (item) => {
         try {
           const inspected = await inspectMediaFile(item.path, root.canonicalPath, item.kind, ffprobe);

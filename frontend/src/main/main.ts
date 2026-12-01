@@ -31,17 +31,20 @@ import { createManagedPythonEnv, deleteManagedPythonEnv, getPythonRuntimeStatus,
 import { deleteManagedFfmpeg, downloadManagedFfmpeg, getFfmpegStatus, managedFfmpegBinDir } from "./ffmpegManager";
 import { ALIGNMENT_MODEL, deleteAlignmentModel, downloadAlignmentModel, getAlignmentModelStatus } from "./alignmentModelManager";
 import { CoalescedWriter } from "./coalescedWriter";
-import type { AppSettings, EditorialSourceSelection, MediaAnalysisDetail, MediaAnalysisScope, MediaAssetKind, RunEvent, WorkflowConfig, WorkflowName } from "../renderer/lib/types";
+import { AsyncCache } from "./asyncCache";
+import type { AppSettings, AutoEditPreflightOptions, AutoEditSourceSpec, EditorialSourceSelection, MediaAnalysisDetail, MediaAnalysisScope, MediaAssetKind, RunEvent, WorkflowConfig, WorkflowName } from "../renderer/lib/types";
 import { userDataOverride } from "./userDataOverride";
 import { probeCutSilenceEncoders } from "./cutSilenceManager";
 import { registerSilenceMediaScheme, SilencePreviewManager } from "./silencePreviewManager";
 import { MediaLibraryService } from "./mediaLibraryService";
 import { deleteManagedYtDlp, getYtDlpStatus, installOrUpdateYtDlp } from "./ytDlpManager";
-import { applyReviewedEditorialCuts, findMatchingEditorialCheckpoint, inspectEditorialCheckpoint } from "./editorialCheckpoint";
+import { applyReviewedEditorialCuts, findMatchingEditorialCheckpoint, getEditorialCheckpointStatus, inspectEditorialCheckpoint, preflightAutoEdit } from "./editorialCheckpoint";
+import { editorialOutputPath, editorialWorkspacePath, type AutoEditProviderPaths } from "./python";
 import { listEditorialCheckpoints, registerEditorialCheckpoint, removeEditorialCheckpoint } from "./editorialCheckpointRegistry";
 import { listEditorialGames, rememberEditorialGame } from "./editorialGameRegistry";
 
 registerSilenceMediaScheme();
+const libraryPythonStatus = new AsyncCache<Awaited<ReturnType<typeof getPythonRuntimeStatus>>>(30_000);
 
 const isolatedUserData = userDataOverride();
 if (app.isPackaged) app.setName("SubUtl");
@@ -367,21 +370,24 @@ function registerIpc(): void {
   });
   handle("library:analysis-estimates", async (_event, assetId: string, scope?: MediaAnalysisScope) => {
     const hostedConfig = readWorkflowConfig("hosted");
-    const model = String((hostedConfig.broll as Record<string, unknown> | undefined)?.analysis_model || "gpt-5.6-luna");
+    const model = String((hostedConfig.broll as Record<string, unknown> | undefined)?.analysis_model || "gpt-6-luna");
     return requireMediaLibrary().estimateAnalysis(assetId, model, scope);
   });
   handle("library:bulk-analysis-plan", async (_event, mediaKind: MediaAssetKind | "") => {
     const hostedConfig = readWorkflowConfig("hosted");
-    const model = String((hostedConfig.broll as Record<string, unknown> | undefined)?.analysis_model || "gpt-5.6-luna");
+    const model = String((hostedConfig.broll as Record<string, unknown> | undefined)?.analysis_model || "gpt-6-luna");
     return requireMediaLibrary().bulkAnalysisPlan(mediaKind || undefined, model);
   });
   handle("library:analyze", async (_event, assetId: string, detail: MediaAnalysisDetail, scope?: MediaAnalysisScope) => {
     const appState = loadAppState();
-    const python = await getPythonRuntimeStatus(appState.settings.pythonPath);
-    if (!python.ready) throw new Error(python.error || "Python runtime is not ready.");
-    if (!python.requirementsInstalled) throw new Error("Install the current Python requirements before analyzing media.");
+    const python = await libraryPythonStatus.get(appState.settings.pythonPath, async () => {
+      const status = await getPythonRuntimeStatus(appState.settings.pythonPath);
+      if (!status.ready) throw new Error(status.error || "Python runtime is not ready.");
+      if (!status.requirementsInstalled) throw new Error("Install the current Python requirements before analyzing media.");
+      return status;
+    });
     const hostedConfig = readWorkflowConfig("hosted");
-    const model = String((hostedConfig.broll as Record<string, unknown> | undefined)?.analysis_model || "gpt-5.6-luna");
+    const model = String((hostedConfig.broll as Record<string, unknown> | undefined)?.analysis_model || "gpt-6-luna");
     return requireMediaLibrary().analyzeAsset(assetId, python.resolvedPath, model, detail, appState.settings.envFile, scope);
   });
   handle("library:cancel-analysis", (_event, assetId: string) => requireMediaLibrary().cancelAnalysis(assetId));
@@ -399,7 +405,19 @@ function registerIpc(): void {
       (assetId, description) => requireMediaLibrary().updateUserDescription(assetId, description),
     )
   ));
-  handle("editorial:inspect-checkpoint", async (_event, checkpoint: string, sources?: EditorialSourceSelection[]) => {
+  handle("editorial:preflight", async (_event, options?: AutoEditPreflightOptions) => {
+    const { settings } = loadAppState();
+    const python = await getPythonRuntimeStatus(settings.pythonPath);
+    if (!python.ready) throw new Error(python.error || "Python runtime is not ready");
+    return preflightAutoEdit(paths(), python.resolvedPath, await autoEditProviderPaths(settings, options));
+  });
+  handle("editorial:checkpoint-status", async (_event, checkpoint: string) => {
+    const { settings } = loadAppState();
+    const python = await getPythonRuntimeStatus(settings.pythonPath);
+    if (!python.ready) throw new Error(python.error || "Python runtime is not ready");
+    return getEditorialCheckpointStatus(paths(), python.resolvedPath, checkpoint);
+  });
+  handle("editorial:inspect-checkpoint", async (_event, checkpoint: string, sources?: AutoEditSourceSpec[]) => {
     const appState = loadAppState();
     const python = await getPythonRuntimeStatus(appState.settings.pythonPath);
     if (!python.ready) throw new Error(python.error || "Python runtime is not ready");
@@ -483,16 +501,26 @@ function registerIpc(): void {
     if (projectRun && !resuming) {
       request = { ...request, outputPath: projectRun.result.outputPath, deliverablePath: projectRun.result.deliverablePath, sidecarDir: projectRun.result.sidecarDir, sidecarsEnabled: true, transcriptArtifacts: request.freshRun || request.workflow === "hosted-long-stream" ? [] : projects.reusableTranscripts(projectRun.project, request.creatorRecordingId ?? null, request.audioTrack ?? 1) };
     }
-    if (projectRun && !resuming && request.editorialProject && projects.seedEditorialResult(projectRun.project, projectRun.result)) {
-      request = { ...request, editorialCheckpoint: projectRun.result.outputPath, editorialCheckpointSources: request.editorialProject.sources, editorialProject: undefined, editorialRestartFrom: "compatible", transcriptArtifacts: [] };
-    }
     if (projectRun && !resuming) {
       const snapshot = path.join(path.dirname(projectRun.result.sidecarDir), "settings.json");
       fs.copyFileSync(request.configPath, snapshot, fs.constants.COPYFILE_EXCL);
       request = { ...request, configPath: snapshot };
       fs.writeFileSync(path.join(path.dirname(projectRun.result.sidecarDir), "request.json"), JSON.stringify(request, null, 2), { flag: "wx" });
     }
+    let outputPath = request.deliverablePath ?? request.outputPath;
+    let sidecarDir = request.sidecarDir;
+    let providers: AutoEditProviderPaths | undefined;
     if (request.editorialCheckpoint || request.editorialProject) {
+      providers = await autoEditProviderPaths(appState.settings);
+      if (request.editorialCheckpoint && !projectRun) {
+        const { auto_edit } = await getEditorialCheckpointStatus(paths(), python.resolvedPath, request.editorialCheckpoint);
+        if (!auto_edit) throw new Error("This checkpoint is from an earlier editorial workflow. Choose a new checkpoint for auto-edit.");
+        outputPath = auto_edit.output;
+        sidecarDir = auto_edit.workspace;
+      } else if (!request.editorialCheckpoint) {
+        outputPath = request.deliverablePath ?? editorialOutputPath(request);
+        sidecarDir = editorialWorkspacePath(request);
+      }
       registerEditorialCheckpoint(paths(), request.editorialCheckpoint || request.outputPath);
       if (request.editorialProject?.titleOrGame) rememberEditorialGame(paths(), request.editorialProject.titleOrGame);
     }
@@ -508,9 +536,9 @@ function registerIpc(): void {
         silencePreview?.cleanupRun(runId);
         if (projectRun) await projects.finish(projectRun.project.directory, projectRun.result.id, status);
       },
-    });
+    }, providers);
     silencePreview?.registerRun(result.runId, request);
-    return { ...result, project: projectRun?.project, outputPath: request.deliverablePath ?? request.outputPath, sidecarDir: request.sidecarDir };
+    return { ...result, project: projectRun?.project, outputPath, sidecarDir };
     } catch (error) {
       if (projectRun) await projects.finish(projectRun.project.directory, projectRun.result.id, "failed");
       throw error;
@@ -519,4 +547,10 @@ function registerIpc(): void {
   handle("run:cancel", (_event, runId: string, immediate = false) => cancelRun(runId, Boolean(immediate)));
   handle("shell:open-path", (_event, target: string) => shell.openPath(target));
   handle("shell:show-item", (_event, target: string) => shell.showItemInFolder(target));
+}
+
+async function autoEditProviderPaths(settings: AppSettings, options?: AutoEditPreflightOptions): Promise<AutoEditProviderPaths> {
+  const runtime = runtimePaths();
+  const { ffmpegPath } = await getFfmpegStatus(runtime);
+  return { envFile: settings.envFile || runtime.envFile, codexHome: options?.codexHome ?? settings.codexHome, ffmpeg: ffmpegPath };
 }

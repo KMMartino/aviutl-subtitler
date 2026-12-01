@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildRunCommand } from "./python";
+import { buildEditorialArgs, buildRunCommand } from "./python";
+import type { RunRequest } from "../renderer/lib/types";
 import type { RuntimePaths } from "./paths";
 
 const paths: RuntimePaths = {
@@ -117,91 +118,83 @@ describe("python command builder", () => {
     }
   });
 
-  it("builds the serial editorial-project command without invoking the single-file CLI", () => {
-    const command = buildRunCommand(paths, "python", {
-      workflow: "hosted-long-stream",
-      inputPath: "C:/media/part-1.mp4",
-      outputPath: "C:/media/run.editorial.json",
-      configPath: "C:/state/configs/hosted-long-stream.json",
-      envFile: "C:/state/.env",
-      audioTrack: undefined,
-      sidecarsEnabled: true,
-      profile: true,
-      cutSilenceEncoderPreset: "unconfigured",
-      silencePreviewHeight: 360,
-      silencePreviewFps: 8,
-      editorialProject: {
-        sources: [
-          { path: "C:/media/part-1-game.mp4", durationSeconds: 3600, mode: "paired", audioPath: "C:/media/part-1-face.mp4", visualPath: "C:/media/part-1-game.mp4", audioDurationSeconds: 3600.1, visualDurationSeconds: 3600, width: 1920, height: 1080, audioWidth: 1280, audioHeight: 720, frameRate: 60, audioFrameRate: 60, pairingBasis: "filename", roleConfirmed: true },
-          { path: "C:/media/part-2.mp4", durationSeconds: 1800, mode: "single", audioPath: "C:/media/part-2.mp4", visualPath: "C:/media/part-2.mp4", audioDurationSeconds: 1800, visualDurationSeconds: 1800, width: 1920, height: 1080, audioWidth: 1920, audioHeight: 1080, frameRate: 60, audioFrameRate: 60, pairingBasis: "single", roleConfirmed: true }
-        ],
-        titleOrGame: "Challenge run",
-        objective: "Finish with the selected restriction",
-        targetDurationMinSeconds: 2400,
-        targetDurationMaxSeconds: 4200,
-        outputLocale: "ja",
-        processingLocale: "en"
-      }
-    });
+  const editorialRequest: RunRequest = {
+    workflow: "hosted-long-stream",
+    inputPath: "C:/media/part-1.mp4",
+    outputPath: "C:/media/run-editorial.json",
+    configPath: "C:/state/configs/hosted-long-stream.json",
+    envFile: "C:/state/.env",
+    sidecarsEnabled: true,
+    profile: false,
+    cutSilenceEncoderPreset: "unconfigured",
+    silencePreviewHeight: 360,
+    silencePreviewFps: 8,
+  };
 
-    expect(command.args.slice(0, 4)).toEqual(["-m", "subtitler.editorial_project_cli", "start", "--checkpoint"]);
-    expect(command.args[command.args.indexOf("--audio-track") + 1]).toBe("0");
-    expect(command.args.filter((value) => value === "--source-spec")).toHaveLength(2);
-    const firstSpec = JSON.parse(command.args[command.args.indexOf("--source-spec") + 1]);
-    expect(firstSpec).toMatchObject({ mode: "paired", audioPath: "C:/media/part-1-face.mp4", visualPath: "C:/media/part-1-game.mp4" });
-    expect(command.args).not.toContain("--must-keep");
-    expect(command.args).not.toContain("--de-emphasize");
-    expect(command.args.slice(command.args.indexOf("--subtitle-mode"), command.args.indexOf("--subtitle-mode") + 2)).toEqual(["--subtitle-mode", "full"]);
-    expect(command.args.slice(command.args.indexOf("--output-locale"), command.args.indexOf("--output-locale") + 2)).toEqual(["--output-locale", "ja"]);
-    expect(command.args[command.args.indexOf("--processing-locale") + 1]).toBe("en");
-    expect(command.args).not.toContain("--workflow");
+  const paired = {
+    mode: "paired" as const,
+    visualPath: "C:/media/part 1 game.mp4",
+    audioPath: "C:/media/part 1 face.mp4",
+    roleConfirmed: true,
+    speechSource: "facecam" as const,
+  };
+  const single = { mode: "single" as const, visualPath: editorialRequest.inputPath, audioPath: editorialRequest.inputPath };
+
+  it("starts one pair with an explicit EXO and the resolved provider paths", () => {
+    const output = "C:/media/editing guide.exo";
+    const providers = { envFile: "C:/app state/.env", codexHome: "C:/profile/subutl home", ffmpeg: "C:/tools/ffmpeg.exe" };
+    const command = buildRunCommand(paths, "python", {
+      ...editorialRequest,
+      editorialProject: { sources: [paired], titleOrGame: "Challenge run", objective: "Legacy objective" },
+      editorialOutputPath: output,
+      sidecarDir: "C:/media/subtitle_files",
+    }, providers);
+
+    expect(command.autoEdit).toBe(true);
+    expect(command.args).toEqual([
+      "-m", "subtitler.editorial_project_cli", "start", "--checkpoint", editorialRequest.outputPath,
+      "--title", "Challenge run", "--output", output, "--source-spec", JSON.stringify(paired),
+      "--env-file", providers.envFile, "--codex-home", providers.codexHome, "--ffmpeg", providers.ffmpeg,
+    ]);
   });
 
-  it("resumes an editorial checkpoint without recreating the project", () => {
-    const command = buildRunCommand(paths, "python", {
-      workflow: "hosted-long-stream",
-      inputPath: "C:/media/run.editorial.json",
-      outputPath: "C:/media/run.editorial.json",
-      configPath: "C:/state/configs/hosted-long-stream.json",
-      envFile: "C:/state/.env",
-      sidecarsEnabled: true,
-      profile: true,
-      cutSilenceEncoderPreset: "unconfigured",
-      silencePreviewHeight: 360,
-      silencePreviewFps: 8,
-      editorialCheckpoint: "C:/media/run.editorial.json",
-      deliverablePath: "C:/media/run/editing-guide.exo"
+  it("writes a creator project's EXO beside its checkpoint for publication and uses its dedicated workspace", () => {
+    const args = buildEditorialArgs(paths, {
+      ...editorialRequest,
+      creatorProjectDirectory: "C:/project",
+      deliverablePath: "C:/published/guide.exo",
+      sidecarDir: "C:/project/result/artifacts",
+      editorialProject: { sources: [single], titleOrGame: "Game" },
+      envFile: "",
     });
-    expect(command.args.slice(0, 3)).toEqual(["-m", "subtitler.editorial_project_cli", "run"]);
-    expect(command.args[command.args.indexOf("--exo") + 1]).toBe("C:/media/run.editorial.exo");
-    expect(command.args).not.toContain("--report");
-    expect(command.args[command.args.indexOf("--audio-track") + 1]).toBe("0");
-    expect(command.args).not.toContain("--source");
-    expect(command.args.slice(command.args.indexOf("--restart-from"), command.args.indexOf("--restart-from") + 2)).toEqual(["--restart-from", "compatible"]);
+    expect(args).toEqual([
+      "-m", "subtitler.editorial_project_cli", "start", "--checkpoint", editorialRequest.outputPath,
+      "--title", "Game", "--output", "C:/media/run-editorial.exo", "--workspace", "C:/project/result/artifacts",
+      "--source-spec", JSON.stringify(single), "--env-file", paths.envFile,
+    ]);
   });
 
-  it("extends an editorial checkpoint with the full chronological project request", () => {
-    const source = { path: "C:/media/part-1.mp4", durationSeconds: 60, mode: "single" as const, audioPath: "C:/media/part-1.mp4", visualPath: "C:/media/part-1.mp4", audioDurationSeconds: 60, visualDurationSeconds: 60, width: 1920, height: 1080, audioWidth: 1920, audioHeight: 1080, frameRate: 60, audioFrameRate: 60, pairingBasis: "single" as const, roleConfirmed: true };
-    const project = { sources: [source], titleOrGame: "Recovered run", objective: "Continue it", targetDurationMinSeconds: 30, targetDurationMaxSeconds: 50 };
-    const command = buildRunCommand(paths, "python", {
-      workflow: "hosted-long-stream",
-      inputPath: "C:/media/run.editorial.json",
-      outputPath: "C:/media/run.editorial.json",
-      configPath: "C:/state/configs/hosted-long-stream.json",
-      envFile: "C:/state/.env",
-      sidecarDir: "C:/media/run.files",
-      sidecarsEnabled: true,
-      profile: true,
-      cutSilenceEncoderPreset: "unconfigured",
-      silencePreviewHeight: 360,
-      silencePreviewFps: 8,
-      editorialCheckpoint: "C:/media/run.editorial.json",
-      editorialCheckpointSources: [source],
-      editorialProject: project,
-      editorialExtend: true,
-    });
+  it("resumes the bound workspace and output with or without a selected recording", () => {
+    const request = { ...editorialRequest, editorialCheckpoint: "C:/media/bound.json", sidecarDir: "C:/media/other-workspace" };
+    expect(buildEditorialArgs(paths, request)).toEqual([
+      "-m", "subtitler.editorial_project_cli", "run", "--checkpoint", request.editorialCheckpoint,
+      "--auto-edit", "--env-file", editorialRequest.envFile,
+    ]);
+    const args = buildEditorialArgs(paths, { ...request, editorialCheckpointSources: [single] });
+    expect(JSON.parse(args[args.indexOf("--source-spec") + 1])).toEqual(single);
+  });
 
-    expect(JSON.parse(command.args[command.args.indexOf("--extend-project-spec") + 1])).toEqual(project);
-    expect(command.args.slice(command.args.indexOf("--workspace"), command.args.indexOf("--workspace") + 2)).toEqual(["--workspace", "C:/media/run.files"]);
+  it("rejects unsupported recording selections and restart modes", () => {
+    for (const sources of [[], [paired, single]]) {
+      expect(() => buildEditorialArgs(paths, { ...editorialRequest, editorialProject: { sources, titleOrGame: "Game" } }))
+        .toThrow(/one recording/);
+    }
+    const request = { ...editorialRequest, editorialCheckpoint: editorialRequest.outputPath };
+    expect(() => buildEditorialArgs(paths, { ...request, editorialCheckpointSources: [paired, single] })).toThrow(/one recording/);
+    expect(() => buildEditorialArgs(paths, { ...request, editorialRestartFrom: "transcription" })).toThrow(/same recording/);
+    expect(() => buildEditorialArgs(paths, { ...request, editorialCheckpointSources: [{ ...paired, speechSource: "gameplay" }] }))
+      .toThrow(/facecam recording/);
+    expect(() => buildEditorialArgs(paths, { ...request, editorialCheckpointSources: [{ ...single, mode: "paired" }] }))
+      .toThrow(/distinct files/);
   });
 });

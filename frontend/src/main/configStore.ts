@@ -30,6 +30,7 @@ export function defaultSettings(paths = runtimePaths()): AppSettings {
     appLocale: "en",
     pythonPath: defaultPythonPath(paths),
     envFile: paths.envFile,
+    codexHome: "",
     lastInputPath: "",
     lastOutputDir: "",
     lastSidecarDir: "",
@@ -69,6 +70,7 @@ export function ensureFrontendState(paths = runtimePaths()): void {
   }
   migrateBrollAnalysisDefault(paths);
   migrateHostedDefaults(paths);
+  migrateEditorialModels(paths);
   rewriteLegacyUserDataPaths(paths);
 }
 
@@ -222,7 +224,7 @@ function validateSettings(value: unknown, paths: RuntimePaths): AppSettings {
   if (!["unconfigured", "hevc-amf-cqp21", "hevc-nvenc-qp21", "hevc-qsv-q21", "libx265-crf21"].includes(String(merged.cutSilenceEncoderPreset))) throw new Error("Settings contain an invalid Cut silence encoder.");
   if (![240, 360, 480, 720].includes(Number(merged.silencePreviewHeight))) throw new Error("Settings contain an invalid silence preview height.");
   if (![4, 8, 12, 24].includes(Number(merged.silencePreviewFps))) throw new Error("Settings contain an invalid silence preview frame rate.");
-  for (const key of ["pythonPath", "envFile", "lastInputPath", "lastOutputDir", "lastSidecarDir", "modelsDirectory", "localModelProfile", "alignmentModel", "ytDlpDenoPath", "ytDlpCookiesProfile"] as const) {
+  for (const key of ["pythonPath", "envFile", "codexHome", "lastInputPath", "lastOutputDir", "lastSidecarDir", "modelsDirectory", "localModelProfile", "alignmentModel", "ytDlpDenoPath", "ytDlpCookiesProfile"] as const) {
     if (typeof merged[key] !== "string") throw new Error(`Settings field ${key} must be a string.`);
   }
   if (!["", "brave", "chrome", "chromium", "edge", "firefox", "opera", "safari", "vivaldi", "whale"].includes(String(merged.ytDlpCookiesBrowser ?? ""))) {
@@ -324,14 +326,35 @@ function rewriteLegacyUserDataPaths(paths: RuntimePaths): void {
   }
 }
 
+function migrateEditorialModels(paths: RuntimePaths): void {
+  const marker = path.join(paths.stateRoot, "editorial-gpt6-defaults-v1.json");
+  if (fs.existsSync(marker)) return;
+  const file = workflowConfigPath("hosted-long-stream", paths);
+  const config = validateWorkflowConfig(readRecoverableJson(file), "hosted-long-stream");
+  const editorial = config.editorial as Record<string, unknown> | undefined;
+  const replacements: Record<string, string> = {
+    "gpt-5.6-luna": "gpt-6-luna",
+    "gpt-5.6-terra": "gpt-6-sol",
+    "gpt-5.6-sol": "gpt-6-sol",
+  };
+  if (editorial) {
+    for (const key of ["analysis_model", "director_model", "collection_model", "cutting_model", "escalation_model", "recommendation_model", "narration_model"]) {
+      const model = editorial[key];
+      if (typeof model === "string" && replacements[model]) editorial[key] = replacements[model];
+    }
+    atomicWriteJson(file, config);
+  }
+  atomicWriteJson(marker, { complete: true });
+}
+
 function migrateBrollAnalysisDefault(paths: RuntimePaths): void {
-  const marker = path.join(paths.stateRoot, "broll-luna-default-v1.json");
+  const marker = path.join(paths.stateRoot, "broll-gpt6-luna-default-v1.json");
   if (fs.existsSync(marker)) return;
   const file = workflowConfigPath("hosted", paths);
   const config = validateWorkflowConfig(readRecoverableJson(file), "hosted");
   const broll = config.broll as Record<string, unknown> | undefined;
-  if (broll?.analysis_model === "gpt-5.6-terra") {
-    broll.analysis_model = "gpt-5.6-luna";
+  if (broll && (broll.analysis_model === "gpt-5.6-terra" || broll.analysis_model === "gpt-5.6-luna")) {
+    broll.analysis_model = "gpt-6-luna";
     atomicWriteJson(file, config);
   }
   atomicWriteJson(marker, { complete: true });

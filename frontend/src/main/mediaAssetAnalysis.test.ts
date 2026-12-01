@@ -13,6 +13,12 @@ describe("media asset analysis estimate", () => {
     expect(estimate.privacyNotice).toContain("original media file is not uploaded");
   });
 
+  it("estimates GPT-6 Luna image analysis using its configured rates", () => {
+    const estimate = estimateMediaAssetAnalysis(asset({ mediaKind: "image", durationMs: null }), "gpt-6-luna", "detailed");
+    expect(estimate.model).toBe("gpt-6-luna");
+    expect(estimate.estimatedCostUsd).toBeCloseTo(.000126, 8);
+  });
+
   it("uses one sample for an image", () => {
     const estimate = estimateMediaAssetAnalysis(asset({ mediaKind: "image", durationMs: null }), "gpt-5.6-luna", "detailed");
     expect(estimate.sampleCount).toBe(1);

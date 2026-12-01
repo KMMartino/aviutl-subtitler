@@ -25,7 +25,7 @@ import type {
   MediaLibraryDirectory,
   WebAssetProbe,
 } from "../lib/types";
-import { canAnalyzeAsset, collectSelectableAssets, combineAnalysisEstimates } from "../lib/mediaBulk";
+import { canAnalyzeAsset, collectSelectableAssets, combineAnalysisEstimates, MEDIA_BULK_CONCURRENCY, runBulkAnalysis } from "../lib/mediaBulk";
 import MediaTagsEditor from "./MediaTagsEditor";
 import { useI18n } from "../i18n";
 
@@ -92,6 +92,18 @@ export default function MediaLibraryScreen() {
   const [analysisRunning, setAnalysisRunning] = useState(false);
   const [analysisProgress, setAnalysisProgress] = useState({ processed: 0, succeeded: 0, total: 0, failures: 0, costUsd: 0 });
   const stopBulkAnalysis = useRef(false);
+  const catalogDirty = useRef(false);
+  const thumbnailKeys = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    if (!analysisRunning) return;
+    const timer = window.setInterval(() => {
+      if (!catalogDirty.current) return;
+      catalogDirty.current = false;
+      setCatalogRevision((current) => current + 1);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [analysisRunning]);
 
   useEffect(() => {
     void refreshRoots();
@@ -123,12 +135,18 @@ export default function MediaLibraryScreen() {
   useEffect(() => {
     if (!assets.length) return;
     let current = true;
-    const ids = assets.map((asset) => asset.id);
+    const missing = assets.filter((asset) => thumbnailKeys.current.get(asset.id) !== `${asset.quickFingerprint}:${asset.availability}`);
+    const ids = missing.map((asset) => asset.id);
     void (async () => {
       for (let index = 0; index < ids.length && current; index += 8) {
         try {
           const result = await window.subtitler.getMediaAssetThumbnails(ids.slice(index, index + 8));
-          if (current) setThumbnails((existing) => ({ ...existing, ...result }));
+          if (current) {
+            for (const asset of missing.slice(index, index + 8)) {
+              if (result[asset.id]) thumbnailKeys.current.set(asset.id, `${asset.quickFingerprint}:${asset.availability}`);
+            }
+            setThumbnails((existing) => ({ ...existing, ...result }));
+          }
         } catch {
           return;
         }
@@ -456,23 +474,25 @@ export default function MediaLibraryScreen() {
     let succeeded = 0;
     let failures = 0;
     let costUsd = 0;
-    for (const assetId of analysisDialog.assetIds) {
-      if (stopBulkAnalysis.current) break;
-      try {
-        const result = await window.subtitler.analyzeMediaAsset(assetId, analysisDetail);
-        succeeded += 1;
-        costUsd += result.costUsd;
-        setSelected((current) => current?.id === assetId ? result.asset : current);
-        setCheckedIds((current) => { const next = new Set(current); next.delete(assetId); return next; });
-      } catch (reason) {
-        failures += 1;
-        if (analysisDialog.mode === "single") setError(errorMessage(reason));
-      }
-      processed += 1;
-      setAnalysisProgress({ processed, succeeded, total: analysisDialog.assetIds.length, failures, costUsd });
-      setCatalogRevision((current) => current + 1);
-    }
+    await runBulkAnalysis(analysisDialog.assetIds,
+      (assetId) => window.subtitler.analyzeMediaAsset(assetId, analysisDetail),
+      (assetId, outcome) => {
+        if (outcome.status === "fulfilled") {
+          const result = outcome.value;
+          succeeded += 1;
+          costUsd += result.costUsd;
+          setSelected((current) => current?.id === assetId ? result.asset : current);
+          setCheckedIds((current) => { const next = new Set(current); next.delete(assetId); return next; });
+        } else {
+          failures += 1;
+          if (analysisDialog.mode === "single") setError(errorMessage(outcome.reason));
+        }
+        processed += 1;
+        setAnalysisProgress({ processed, succeeded, total: analysisDialog.assetIds.length, failures, costUsd });
+        catalogDirty.current = true;
+      }, () => stopBulkAnalysis.current);
     const stopped = stopBulkAnalysis.current;
+    catalogDirty.current = false;
     setAnalysisRunning(false);
     setAnalysisDialog(null);
     setMessage(
@@ -717,11 +737,15 @@ export default function MediaLibraryScreen() {
         {error && !webOpen && !analysisDialog && <div className="library-alert error" role="alert"><AlertTriangle size={15} /> {error}</div>}
         {message && <div className="library-alert" role="status">{message}</div>}
         {analysisRunning && <div className="library-job-progress" role="status" aria-live="polite">
-          <strong>{t("media.analysisProgress")}</strong>
-          <span>{t("media.processed", { processed: analysisProgress.processed.toLocaleString(locale), total: analysisProgress.total.toLocaleString(locale) })}</span>
+          <div className="library-job-header">
+            <strong>{t("media.analysisProgress")}</strong>
+            <button onClick={() => { stopBulkAnalysis.current = true; }}>{t("media.stopAfterCurrent")}</button>
+          </div>
+          <div className="library-job-summary">
+            <span>{t("media.processed", { processed: analysisProgress.processed.toLocaleString(locale), total: analysisProgress.total.toLocaleString(locale) })}</span>
+            <small>{t("media.progress", { succeeded: analysisProgress.succeeded.toLocaleString(locale), failures: analysisProgress.failures ? t("media.failedSuffix", { count: analysisProgress.failures.toLocaleString(locale) }) : "", cost: analysisProgress.costUsd.toFixed(4) })}</small>
+          </div>
           <progress aria-label={t("media.analysisProgress")} max={analysisProgress.total || 1} value={analysisProgress.processed} />
-          <small>{t("media.progress", { succeeded: analysisProgress.succeeded.toLocaleString(locale), failures: analysisProgress.failures ? t("media.failedSuffix", { count: analysisProgress.failures.toLocaleString(locale) }) : "", cost: analysisProgress.costUsd.toFixed(4) })}</small>
-          <button onClick={() => { stopBulkAnalysis.current = true; }}>{t("media.stopAfterCurrent")}</button>
         </div>}
         <div className="library-assets" aria-busy={loading}>
           {!loading && assets.length === 0 && <div className="library-empty">{t("media.noMatches")}</div>}
@@ -945,7 +969,7 @@ export default function MediaLibraryScreen() {
                 );
               })}
             </div>
-            {analysisDialog.mode === "bulk" && <p className="library-help">{t("media.bulkHelp")}</p>}
+            {analysisDialog.mode === "bulk" && <p className="library-help">{t("media.bulkHelp", { count: MEDIA_BULK_CONCURRENCY })}</p>}
             <div className="button-row">
               {analysisRunning
                 ? <button onClick={() => { stopBulkAnalysis.current = true; }}>{t("media.stopAfterCurrent")}</button>

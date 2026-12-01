@@ -21,7 +21,7 @@ class TranscriptNormalizerTests(unittest.TestCase):
                     start=1.0,
                     end=3.0,
                     tokens=[
-                        TranscriptToken("hello", 1.0, 2.0, "word"),
+                        TranscriptToken("hello", 1.0, 2.0, "word", metadata={"region_id": "r2"}),
                         TranscriptToken("world", 2.0, 3.0, "word"),
                     ],
                 )
@@ -34,6 +34,7 @@ class TranscriptNormalizerTests(unittest.TestCase):
         self.assertEqual(len(chunks), 1)
         self.assertFalse(chunks[0].fallback)
         self.assertEqual([token.text for token in chunks[0].tokens], ["hello", "world"])
+        self.assertEqual([token.metadata for token in chunks[0].tokens], [{"region_id": "r2"}, {}])
         self.assertEqual(chunks[0].chunk.vad_activation, 0.8)
 
     def test_tokenless_segment_becomes_fallback_chunk(self):

@@ -13,23 +13,42 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .api_usage import ApiUsageLedger
+from .editorial_context_format import expand_schema
 from .errors import SubtitlerError
 from .external_transcribers import require_api_key
 from .hosted_http import request_json
 
 
 # Standard USD / million tokens, verified September 2026. Never guess unknown prices.
-_PRICES = {"gpt-5.6-luna": (0.2, 1.2), "gpt-5.6-terra": (2.0, 12.0), "gpt-5.6-sol": (4.0, 20.0)}
+_PRICES = {
+    "gpt-6.1-sol": (2.0, 10.0), "gpt-6.1-terra": (1.0, 5.0),
+    "gpt-6-luna": (0.1, 0.5), "gpt-6-sol": (2.0, 10.0),
+    "gpt-5.6-luna": (0.2, 1.2), "gpt-5.6-terra": (2.0, 12.0), "gpt-5.6-sol": (4.0, 20.0),
+}
+_EXTENDED_PROFILE_MODELS = {"gpt-6.1-sol", "gpt-6.1-terra"}
 _SCHEMA_KEYS = {"type", "properties", "required", "additionalProperties", "items", "enum", "anyOf",
                 "description", "title", "minimum", "maximum", "minItems", "maxItems", "minLength", "maxLength"}
 
 
 def _check_schema(schema: dict[str, Any]) -> None:
+    if isinstance(schema, dict) and "$defs" in schema:
+        _check_expanded_schema(expand_schema(schema))
+        for definition in schema["$defs"].values():
+            _check_expanded_schema(expand_schema({**definition, "$defs": schema["$defs"]}))
+    else:
+        _check_expanded_schema(schema)
+
+
+def _validate(value: Any, schema: dict[str, Any]) -> bool:
+    return _validate_plain(value, expand_schema(schema) if "$defs" in schema else schema)
+
+
+def _check_expanded_schema(schema: dict[str, Any]) -> None:
     if not isinstance(schema, dict) or set(schema) - _SCHEMA_KEYS:
         raise SubtitlerError("Inspection schema contains unsupported keywords")
     if "anyOf" in schema:
         for child in schema["anyOf"]:
-            _check_schema(child)
+            _check_expanded_schema(child)
     elif schema.get("type") not in ("object", "array", "string", "integer", "number", "boolean", "null"):
         raise SubtitlerError("Inspection schema needs an explicit supported type")
     if schema.get("type") == "object":
@@ -39,13 +58,13 @@ def _check_schema(schema: dict[str, Any]) -> None:
         if set(schema.get("required", [])) != set(properties):
             raise SubtitlerError("Inspection object schemas must require every property")
         for child in properties.values():
-            _check_schema(child)
+            _check_expanded_schema(child)
     if schema.get("type") == "array":
-        _check_schema(schema.get("items", {}))
+        _check_expanded_schema(schema.get("items", {}))
 
 
-def _validate(value: Any, schema: dict[str, Any]) -> bool:
-    if "anyOf" in schema and not any(_validate(value, child) for child in schema["anyOf"]):
+def _validate_plain(value: Any, schema: dict[str, Any]) -> bool:
+    if "anyOf" in schema and not any(_validate_plain(value, child) for child in schema["anyOf"]):
         return False
     kind = schema.get("type")
     valid = {"object": isinstance(value, dict), "array": isinstance(value, list),
@@ -58,8 +77,8 @@ def _validate(value: Any, schema: dict[str, Any]) -> bool:
         return False
     if kind == "object":
         props = schema.get("properties", {})
-        return set(value) == set(props) and all(_validate(value[k], v) for k, v in props.items())
-    if kind == "array" and not all(_validate(item, schema["items"]) for item in value):
+        return set(value) == set(props) and all(_validate_plain(value[k], v) for k, v in props.items())
+    if kind == "array" and not all(_validate_plain(item, schema["items"]) for item in value):
         return False
     if kind in ("array", "string"):
         suffix = "Items" if kind == "array" else "Length"
@@ -79,11 +98,20 @@ class HostedInspectionProvider:
 
     def inspect(self, *, operation: str, model: str, prompt: str, schema: dict[str, Any],
                 images: Sequence[Path] = (), max_output_tokens: int = 6000,
-                reasoning_effort: str = "medium") -> dict[str, Any]:
+                reasoning_effort: str = "medium", cache_policy: str | None = None) -> dict[str, Any]:
         if model not in _PRICES:
             raise SubtitlerError("Inspection model has no approved price")
-        if reasoning_effort not in ("none", "minimal", "low", "medium"):
-            raise SubtitlerError("Inspection reasoning effort must not exceed medium")
+        if cache_policy not in (None, "implicit", "disabled"):
+            raise SubtitlerError("Inspection cache policy must be implicit or disabled")
+        extended_profile = model in _EXTENDED_PROFILE_MODELS
+        # An explicit cache policy opts into the standard-tier inspection
+        # contract. Existing callers keep their original request profile.
+        standard_tier = extended_profile or cache_policy is not None
+        allowed_efforts: tuple[str, ...] = ("none", "minimal", "low", "medium")
+        if standard_tier:
+            allowed_efforts += ("high", "xhigh")
+        if reasoning_effort not in allowed_efforts:
+            raise SubtitlerError(f"Inspection reasoning effort must not exceed {allowed_efforts[-1]}")
         if type(max_output_tokens) is not int or not 1 <= max_output_tokens <= 32000 or len(images) > 64:
             raise SubtitlerError("Inspection request exceeds token or image limits")
         _check_schema(schema)
@@ -107,9 +135,13 @@ class HostedInspectionProvider:
         input_ceiling = len(prompt.encode("utf-8")) + len(json.dumps(schema).encode("utf-8")) + 2048 + 16384 * len(images)
         input_rate, output_rate = _PRICES[model]
         ceiling = (input_ceiling * input_rate * 2.5 + max_output_tokens * output_rate * 1.5) / 1_000_000
-        payload = {"model": model, "input": [{"role": "user", "content": content}],
+        payload: dict[str, Any] = {"model": model, "input": [{"role": "user", "content": content}],
                    "reasoning": {"effort": reasoning_effort}, "max_output_tokens": max_output_tokens,
                    "text": {"format": {"type": "json_schema", "name": "inspection", "strict": True, "schema": schema}}}
+        if standard_tier:
+            payload["service_tier"] = "default"
+        if cache_policy == "disabled":
+            payload["prompt_cache_options"] = {"mode": "explicit"}
         with self._lock:
             api_key = require_api_key("OPENAI_API_KEY")
             self.diagnostics_dir.mkdir(parents=True, exist_ok=True)
@@ -118,6 +150,9 @@ class HostedInspectionProvider:
             record: dict[str, Any] = {"operation": operation, "model": model, "prompt": prompt,
                                      "schema": schema, "images": [str(p) for p in images],
                                      "max_output_tokens": max_output_tokens, "reasoning_effort": reasoning_effort,
+                                     "cache_policy": cache_policy or "implicit",
+                                     "request_options": {"service_tier": payload.get("service_tier"),
+                                         "prompt_cache_options": payload.get("prompt_cache_options")},
                                      "reserved_cost_usd": ceiling, "status": "pending"}
             def persist() -> None:
                 diagnostic.write_text(json.dumps(record, ensure_ascii=False, indent=2).replace(api_key, "[REDACTED]"), encoding="utf-8")
@@ -137,12 +172,19 @@ class HostedInspectionProvider:
                 persist()
                 raise
             record["response"] = data
+            actual_tier = data.get("service_tier")
+            record["actual_service_tier"] = actual_tier
             usage = data.get("usage")
             if not isinstance(usage, dict) or not all(type(usage.get(k)) is int and usage[k] >= 0 for k in ("input_tokens", "output_tokens")):
                 charge_unconfirmed()
                 record["status"] = "usage_unknown"
                 persist()
                 raise SubtitlerError("Inspection response omitted usage; its budget reservation remains charged")
+            if standard_tier and actual_tier != "default":
+                charge_unconfirmed()
+                record["status"] = "service_tier_cost_unknown"
+                persist()
+                raise SubtitlerError("Inspection returned an unknown or nonstandard service tier; cost is unconfirmed")
             inputs, outputs = usage["input_tokens"], usage["output_tokens"]
             # Responses output_tokens includes hidden reasoning. Do not add it twice.
             cost = (inputs * input_rate + outputs * output_rate) / 1_000_000
@@ -154,7 +196,8 @@ class HostedInspectionProvider:
                 cost += writes * input_rate * 0.25 * (2 if inputs > 272000 else 1) / 1_000_000
             cached = details.get("cached_tokens", 0) if isinstance(details, dict) else 0
             if isinstance(cached, int) and 0 < cached <= inputs:
-                cost -= cached * input_rate * 0.9 * (2 if inputs > 272000 else 1) / 1_000_000
+                discount = 0.95 if extended_profile else 0.9
+                cost -= cached * input_rate * discount * (2 if inputs > 272000 else 1) / 1_000_000
             self.usage.add(provider="openai", model=model, operation=operation,
                            input_tokens=inputs, output_tokens=outputs, cost_usd=cost)
             record["cost_usd"] = cost

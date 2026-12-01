@@ -19,8 +19,10 @@ from .models import AudioChunk, TranscriptChunk
 from .transcriber import clean_transcript, _repeats_context
 
 
-def qwen_base_url() -> str:
-    base = (os.environ.get("DASHSCOPE_BASE_URL", "").strip() or "https://dashscope-intl.aliyuncs.com/compatible-mode/v1").rstrip("/")
+def qwen_base_url(configured: str | None = None) -> str:
+    if configured is None:
+        configured = os.environ.get("DASHSCOPE_BASE_URL", "")
+    base = (configured.strip() or "https://dashscope-intl.aliyuncs.com/compatible-mode/v1").rstrip("/")
     parsed = urlsplit(base)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ModelLoadError("DASHSCOPE_BASE_URL must be an HTTPS OpenAI-compatible endpoint")

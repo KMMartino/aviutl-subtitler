@@ -1,0 +1,5 @@
+.staged/
+dist/
+dist-electron/
+node_modules/
+coverage/

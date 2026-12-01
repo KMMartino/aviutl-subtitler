@@ -1,5 +1,6 @@
 import type { ProjectUpdate } from "../shared/creatorProject";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { AutoEditPreflightOptions, AutoEditSourceSpec } from "../renderer/lib/types";
 import type { AppSettings, BrollReviewDecision, EditorialSourceSelection, LlamaBackendId, MediaAnalysisDetail, MediaAnalysisScope, MediaAssetKind, MediaAssetListRequest, RunEvent, RunRequest, SilenceCutDecision, WebAssetAcquireRequest, WorkflowConfig, WorkflowName } from "../renderer/lib/types";
 
 contextBridge.exposeInMainWorld("subtitler", {
@@ -88,7 +89,11 @@ contextBridge.exposeInMainWorld("subtitler", {
   deleteManagedYtDlp: () => ipcRenderer.invoke("runtime:delete-ytdlp"),
   downloadAlignmentModel: () => ipcRenderer.invoke("runtime:download-alignment"),
   deleteAlignmentModel: () => ipcRenderer.invoke("runtime:delete-alignment"),
-  inspectEditorialCheckpoint: (checkpoint: string, sources?: EditorialSourceSelection[]) => sources
+  preflightAutoEdit: (options?: AutoEditPreflightOptions) => options === undefined
+    ? ipcRenderer.invoke("editorial:preflight")
+    : ipcRenderer.invoke("editorial:preflight", options),
+  getEditorialCheckpointStatus: (checkpoint: string) => ipcRenderer.invoke("editorial:checkpoint-status", checkpoint),
+  inspectEditorialCheckpoint: (checkpoint: string, sources?: AutoEditSourceSpec[]) => sources
     ? ipcRenderer.invoke("editorial:inspect-checkpoint", checkpoint, sources)
     : ipcRenderer.invoke("editorial:inspect-checkpoint", checkpoint),
   findEditorialCheckpoint: (sources: EditorialSourceSelection[]) => ipcRenderer.invoke("editorial:find-checkpoint", sources),

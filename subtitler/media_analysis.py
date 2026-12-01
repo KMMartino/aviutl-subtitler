@@ -38,8 +38,8 @@ MIN_TRANSITION_BUDGET = 16
 MAX_TRANSITION_BUDGET = 96
 MAX_FRAME_EXTRACTION_WORKERS = 4
 SECONDS_PER_TRANSITION = 150.0
-PROMPT_VERSION = "media-analysis-v14-concise-retrieval"
-BROLL_PROMPT_VERSION = "broll-analysis-v16-label-only-sections"
+PROMPT_VERSION = "media-analysis-v15-preserve-range-overflow"
+BROLL_PROMPT_VERSION = "broll-analysis-v17-preserve-range-overflow"
 RESULT_PREFIX = "@@SUBUTL_MEDIA_ANALYSIS@@"
 MEDIA_ANALYSIS_MAX_OUTPUT_TOKENS = 16_384
 BOUNDARY_ANALYSIS_MAX_OUTPUT_TOKENS = 8_192
@@ -536,7 +536,13 @@ def analyze_media(
                 print(f"Warning: deterministic frame comparison was unavailable: {exc}", flush=True)
         if not description:
             raise SubtitlerError("Media analysis returned no overall description")
-        ranges = ranges[:range_limit]
+        # The requested count controls model granularity, not whether observed
+        # events survive conversion. Truncating here loses the ending and makes
+        # _segments_from_ranges extend an earlier scene over discarded evidence.
+        # Parsed non-overlapping ranges are already bounded by the sample count.
+        if len(ranges) > range_limit:
+            print(f"Warning: visual analysis returned {len(ranges)} ranges for a requested "
+                  f"limit of {range_limit}; preserving all observed ranges.", flush=True)
         refined_boundaries: list[RefinedBoundary] = []
         refined_sample_count = 0
         if media_kind == "video" and plan.adaptive and len(ranges) > 1:
@@ -703,6 +709,7 @@ def sample_media(
         ffmpeg=ffmpeg,
         output_dir=output_dir,
         prefix="sample",
+        recover_final_frame=True,
     )
 
 
@@ -714,26 +721,62 @@ def _extract_samples(
     ffmpeg: str,
     output_dir: Path,
     prefix: str,
+    recover_final_frame: bool = False,
 ) -> list[VisualSample]:
     jobs = list(enumerate(timestamps))
     if not jobs:
         return []
-    workers = min(MAX_FRAME_EXTRACTION_WORKERS, len(jobs))
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="frame-sample") as pool:
-        return list(
-            pool.map(
-                lambda job: _extract_sample(
-                    media_path,
-                    media_kind=media_kind,
-                    index=job[0],
-                    timestamp=job[1],
-                    ffmpeg=ffmpeg,
-                    output_dir=output_dir,
-                    prefix=prefix,
-                ),
-                jobs,
-            )
-        )
+    # Keep independent input seeks: a full sequential decode is expensive for
+    # sparse samples from long recordings. Share one process across four seeks
+    # instead, bounding open decoders while reducing process startup overhead.
+    samples = []
+    for offset in range(0, len(jobs), MAX_FRAME_EXTRACTION_WORKERS):
+        batch = jobs[offset:offset + MAX_FRAME_EXTRACTION_WORKERS]
+        command = [ffmpeg, "-hide_banner", "-loglevel", "error"]
+        for _index, timestamp in batch:
+            if media_kind == "video":
+                command.extend(["-ss", f"{timestamp:.3f}"])
+            command.extend(["-i", str(media_path)])
+        outputs = []
+        for input_index, (index, timestamp) in enumerate(batch):
+            output = output_dir / f"{prefix}-{index:03d}.jpg"
+            command.extend([
+                "-map", f"{input_index}:v:0", "-frames:v", "1",
+                "-vf", "scale='min(768,iw)':-2:out_range=full,format=yuvj420p",
+                "-q:v", "4", "-y", str(output),
+            ])
+            outputs.append(VisualSample(index, timestamp, output))
+        completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                   timeout=60 * len(batch), check=False)
+        missing = [sample for sample in outputs if not sample.jpeg_path.is_file() or not sample.jpeg_path.stat().st_size]
+        # Container duration can include audio beyond the last decodable video
+        # frame. Recover only a missing final sample, without relabelling an
+        # earlier frame with the requested timestamp or crossing its neighbour.
+        if (recover_final_frame and len(jobs) > 1 and completed.returncode == 0
+                and media_kind == "video" and len(missing) == 1
+                and missing[0].index == len(jobs) - 1):
+            sample = missing[0]
+            lower_bound = timestamps[sample.index - 1] if sample.index else 0.0
+            for backoff in (0.25, 1.0, 3.0):
+                timestamp = sample.timestamp_sec - backoff
+                if timestamp < 0 or sample.index and timestamp <= lower_bound:
+                    break
+                try:
+                    replacement = _extract_sample(media_path, media_kind=media_kind, index=sample.index,
+                                                  timestamp=timestamp, ffmpeg=ffmpeg,
+                                                  output_dir=output_dir, prefix=prefix)
+                except SubtitlerError:
+                    continue
+                outputs[-1] = replacement
+                missing = []
+                break
+        if completed.returncode != 0 or missing:
+            failed_times = ", ".join(f"{sample.timestamp_sec:.3f}s" for sample in missing)
+            detail = completed.stderr.strip() or "FFmpeg produced no image at the requested timestamp"
+            raise SubtitlerError(f"Could not sample media at {failed_times or str(batch[0][1]) + 's'} "
+                                 f"(FFmpeg exit {completed.returncode}): {detail}")
+        samples.extend(outputs)
+    return samples
 
 
 def _extract_sample(
@@ -764,8 +807,9 @@ def _extract_sample(
             str(output),
         ]
     )
-    completed = subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
-    if completed.returncode != 0 or not output.is_file():
+    completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=60, check=False)
+    if completed.returncode != 0 or not output.is_file() or not output.stat().st_size:
         raise SubtitlerError(
             f"Could not sample media at {timestamp:.3f}s: {completed.stderr.strip()}"
         )
@@ -1273,7 +1317,9 @@ def main() -> int:
                 detail=args.detail, ffmpeg=args.ffmpeg, provider=OpenAIMediaAnalysisProvider(args.model),
                 start_sec=args.start_sec, end_sec=args.end_sec,
             )
-        print(RESULT_PREFIX + json.dumps(asdict(result), ensure_ascii=False, separators=(",", ":")))
+        # Machine-readable output must survive Windows redirected CP932 stdout.
+        # JSON escapes preserve all Unicode when the Electron parent parses it.
+        print(RESULT_PREFIX + json.dumps(asdict(result), ensure_ascii=True, separators=(",", ":")))
         return 0
     except Exception as exc:
         print(RESULT_PREFIX + json.dumps({"error": str(exc)}, ensure_ascii=False, separators=(",", ":")))

@@ -67,7 +67,7 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
     case "llama:current-state": return absolutePathArg(args);
     case "llama:download": case "llama:delete-managed": return enumArg(args, backends);
     case "glossary:save": exact(args, 1); if (typeof args[0] !== "string" || args[0].length > 5_000_000) fail(); return;
-    case "run:cancel": exact(args, 1); assertShortString(args[0]); return;
+    case "run:cancel": exactRange(args, 1, 2); assertShortString(args[0]); if (args.length === 2 && typeof args[1] !== "boolean") fail(); return;
     case "silence:source": return shortStringArg(args);
     case "broll:preview":
       exact(args, 2); assertShortString(args[0]); assertShortString(args[1]); return;
@@ -130,13 +130,25 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
       exact(args, 1); assertWebUrl(args[0]); return;
     case "library:web-acquire":
       exact(args, 1); validateWebAcquireRequest(args[0]); return;
+    case "editorial:preflight":
+      exactRange(args, 0, 1);
+      if (args[0] !== undefined) {
+        assertPlainObject(args[0]);
+        if (Object.keys(args[0]).some((key) => key !== "codexHome")) fail();
+        const home = args[0].codexHome;
+        if (home !== undefined && home !== "") {
+          assertShortString(home);
+          if (typeof home !== "string" || !(path.isAbsolute(home.trim()) || /^~(?:[\\/]|$)/.test(home.trim()))) fail();
+        }
+      }
+      return;
     case "editorial:inspect-checkpoint":
       exactRange(args, 1, 2); assertAbsolutePath(args[0]);
-      if (args[1] !== undefined) validateEditorialSources(args[1]);
+      if (args[1] !== undefined) validateSourceSpecs(args[1]);
       return;
     case "editorial:find-checkpoint":
       exact(args, 1); validateEditorialSources(args[0]); return;
-    case "editorial:remove-checkpoint": case "editorial:apply-reviewed-cuts": return absolutePathArg(args);
+    case "editorial:checkpoint-status": case "editorial:remove-checkpoint": case "editorial:apply-reviewed-cuts": return absolutePathArg(args);
     case "editorial:remember-game": return shortStringArg(args);
     case "run:start": exact(args, 1); validateRunRequest(args[0]); return;
     default: throw new Error(`No IPC validation policy for ${channel}`);
@@ -197,7 +209,7 @@ export function contentSecurityPolicy(packaged: boolean): string {
 function validateRunRequest(value: unknown): void {
   assertPlainObject(value);
   const request = value as Record<string, unknown>;
-  const allowed = new Set(["moments", "creatorResumeResultId", "creatorProjectDirectory", "creatorRecordingId", "freshRun", "workflow", "inputPath", "outputPath", "configPath", "envFile", "audioTrack", "sidecarDir", "profile", "sidecarsEnabled", "cutSilenceEncoderPreset", "silencePreviewHeight", "silencePreviewFps", "editorialProject", "editorialCheckpoint", "editorialCheckpointSources", "editorialRestartFrom", "editorialExtend"]);
+  const allowed = new Set(["moments", "creatorResumeResultId", "creatorProjectDirectory", "creatorRecordingId", "freshRun", "workflow", "inputPath", "outputPath", "configPath", "envFile", "audioTrack", "sidecarDir", "profile", "sidecarsEnabled", "cutSilenceEncoderPreset", "silencePreviewHeight", "silencePreviewFps", "editorialProject", "editorialCheckpoint", "editorialCheckpointSources", "editorialRestartFrom", "editorialExtend", "editorialOutputPath"]);
   if (Object.keys(request).some((key) => !allowed.has(key))) fail();
   assertEnum(request.workflow, workflows);
   if (request.moments !== undefined) {
@@ -236,7 +248,12 @@ function validateRunRequest(value: unknown): void {
   }
   if (request.editorialCheckpointSources !== undefined) {
     if (request.editorialCheckpoint === undefined) fail();
-    validateEditorialSources(request.editorialCheckpointSources);
+    validateSourceSpecs(request.editorialCheckpointSources);
+  }
+  if (request.editorialOutputPath !== undefined) {
+    if (request.editorialProject === undefined || request.editorialCheckpoint !== undefined || request.creatorProjectDirectory !== undefined) fail();
+    assertAbsolutePath(request.editorialOutputPath);
+    if (!/\.exo$/i.test(String(request.editorialOutputPath))) fail();
   }
   if (request.editorialExtend !== undefined) {
     if (request.editorialExtend !== true || request.editorialCheckpoint === undefined || request.editorialProject === undefined) fail();
@@ -253,20 +270,26 @@ function validateEditorialProjectRequest(workflow: unknown, value: unknown): voi
   assertPlainObject(value);
   const allowed = new Set(["sources", "titleOrGame", "objective", "targetDurationMinSeconds", "targetDurationMaxSeconds", "outputLocale", "processingLocale"]);
   if (Object.keys(value).some((key) => !allowed.has(key))) fail();
-  const totalSeconds = validateEditorialSources(value.sources);
-  for (const key of ["titleOrGame", "objective"] as const) {
-    if (typeof value[key] !== "string" || !value[key].trim() || value[key].length > 20_000 || value[key].includes("\0")) fail();
-  }
-  const minimum = value.targetDurationMinSeconds;
-  const maximum = value.targetDurationMaxSeconds;
-  if (typeof minimum !== "number" || !Number.isFinite(minimum) || minimum <= 0
-    || typeof maximum !== "number" || !Number.isFinite(maximum) || maximum < minimum || maximum > totalSeconds + 1) fail();
-  if (value.processingLocale !== undefined) assertEnum(value.processingLocale, new Set(["en", "ja"]));
-  if (value.outputLocale !== undefined) assertEnum(value.outputLocale, new Set(["en", "ja"]));
+  assertShortString(value.titleOrGame);
+  validateSourceSpecs(value.sources);
 }
-function validateEditorialSources(value: unknown): number {
+
+function validateSourceSpecs(value: unknown): void {
+  if (!Array.isArray(value) || value.length > 1000) fail();
+  const fields = new Set(["path", "durationSeconds", "mode", "audioPath", "visualPath", "audioDurationSeconds", "visualDurationSeconds", "width", "height", "audioWidth", "audioHeight", "frameRate", "audioFrameRate", "pairingBasis", "roleConfirmed", "speechSource"]);
+  for (const source of value) {
+    assertPlainObject(source);
+    if (Object.keys(source).some((key) => !fields.has(key))) fail();
+    assertEnum(source.mode, new Set(["single", "paired"]));
+    assertAbsolutePath(source.audioPath);
+    assertAbsolutePath(source.visualPath);
+    if (source.speechSource !== undefined) assertEnum(source.speechSource, new Set(["facecam", "gameplay"]));
+    if (source.roleConfirmed !== undefined && typeof source.roleConfirmed !== "boolean") fail();
+  }
+}
+
+function validateEditorialSources(value: unknown): void {
   if (!Array.isArray(value) || value.length < 1 || value.length > 1000) fail();
-  let totalSeconds = 0;
   const mediaPaths = new Set<string>();
   for (const source of value) {
     assertPlainObject(source);
@@ -297,9 +320,7 @@ function validateEditorialSources(value: unknown): number {
       if (mediaPaths.has(normalized)) fail();
       mediaPaths.add(normalized);
     }
-    totalSeconds += Number(source.durationSeconds);
   }
-  return totalSeconds;
 }
 function validateSilenceReview(args: unknown[]): void {
   exact(args, 3); assertShortString(args[0]); assertShortString(args[1]);

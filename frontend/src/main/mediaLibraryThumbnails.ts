@@ -7,16 +7,39 @@ import type { MediaAssetSummary } from "../renderer/lib/types";
 const THUMBNAIL_WIDTH = 192;
 const THUMBNAIL_HEIGHT = 108;
 const TIMEOUT_MS = 60_000;
+const pending = new Map<string, Promise<string>>();
+const waiting: Array<() => void> = [];
+let active = 0;
 
-export async function ensureMediaThumbnail(
+export function ensureMediaThumbnail(
   asset: MediaAssetSummary,
   thumbnailRoot: string,
   ffmpeg: string,
 ): Promise<string> {
-  if (asset.availability !== "active" || !fs.existsSync(asset.canonicalPath)) return "";
-  fs.mkdirSync(thumbnailRoot, { recursive: true });
+  const key = JSON.stringify([thumbnailRoot, asset.canonicalPath, asset.quickFingerprint, asset.availability]);
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const task = (async () => {
+    if (active >= 2) await new Promise<void>((resolve) => waiting.push(resolve));
+    else active += 1;
+    try {
+      return await createThumbnail(asset, thumbnailRoot, ffmpeg);
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active -= 1;
+      pending.delete(key);
+    }
+  })();
+  pending.set(key, task);
+  return task;
+}
+
+async function createThumbnail(asset: MediaAssetSummary, thumbnailRoot: string, ffmpeg: string): Promise<string> {
+  if (asset.availability !== "active" || !await fs.promises.stat(asset.canonicalPath).catch(() => null)) return "";
+  await fs.promises.mkdir(thumbnailRoot, { recursive: true });
   const output = path.join(thumbnailRoot, `${asset.quickFingerprint}-${THUMBNAIL_WIDTH}x${THUMBNAIL_HEIGHT}.jpg`);
-  if (fs.existsSync(output) && fs.statSync(output).size > 0) return output;
+  if ((await fs.promises.stat(output).catch(() => null))?.size) return output;
   const temporary = `${output}.${crypto.randomUUID()}.tmp.jpg`;
   const args = ["-hide_banner", "-loglevel", "error", "-y"];
   if (asset.mediaKind === "video") {
@@ -32,12 +55,12 @@ export async function ensureMediaThumbnail(
   );
   try {
     await runFfmpeg(ffmpeg, args);
-    if (fs.existsSync(output)) fs.rmSync(temporary, { force: true });
-    else fs.renameSync(temporary, output);
+    if (await fs.promises.stat(output).catch(() => null)) await fs.promises.rm(temporary, { force: true });
+    else await fs.promises.rename(temporary, output);
     return output;
   } catch {
-    fs.rmSync(temporary, { force: true });
-    return fs.existsSync(output) ? output : "";
+    await fs.promises.rm(temporary, { force: true });
+    return (await fs.promises.stat(output).catch(() => null))?.size ? output : "";
   }
 }
 

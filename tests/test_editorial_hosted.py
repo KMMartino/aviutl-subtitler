@@ -576,6 +576,7 @@ class HostedEditorialTests(unittest.TestCase):
                     "reference_context": {"status": "complete", "page_title": "Different game", "summary": "Wrong context"}
                 }),
                 patch("subtitler.editorial_hosted.lookup_game_wiki", return_value={"status": "unavailable"}) as lookup,
+                patch("subtitler.editorial_hosted.lookup_reference_terms", return_value={"status": "unavailable"}),
                 patch("subtitler.editorial_hosted.build_refiner", return_value=refiner),
             ):
                 executor._analyze_visuals(

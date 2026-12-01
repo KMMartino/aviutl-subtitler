@@ -21,6 +21,54 @@ def response(text='{"visible": true}', status="completed"):
 
 
 class HostedInspectionTests(unittest.TestCase):
+    def test_gpt6_models_preserve_request_contract_and_charge_current_rates(self):
+        for model, expected in (("gpt-6-luna", .00011), ("gpt-6-sol", .0022)):
+            with self.subTest(model=model), tempfile.TemporaryDirectory() as temporary:
+                ledger = ApiUsageLedger()
+                provider = HostedInspectionProvider(ledger, Path(temporary))
+                with patch("subtitler.hosted_inspection.require_api_key", return_value="test"), patch(
+                    "subtitler.hosted_inspection.request_json", return_value=response(),
+                ) as request:
+                    self.assertEqual(provider.inspect(operation="collect", model=model, prompt="inspect", schema=SCHEMA), {"visible": True})
+                self.assertEqual(request.call_args.args[2]["reasoning"], {"effort": "medium"})
+                self.assertNotIn("service_tier", request.call_args.args[2])
+                self.assertAlmostEqual(ledger.total_cost_usd, expected)
+
+    def test_explicit_profile_supports_compact_schema_and_cache_opt_out(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            ledger = ApiUsageLedger()
+            provider = HostedInspectionProvider(ledger, Path(temporary))
+            schema = {
+                **SCHEMA,
+                "properties": {"visible": {"$ref": "#/$defs/visible"}},
+                "$defs": {"visible": {"type": "boolean"}},
+            }
+            data = dict(response(), service_tier="default")
+            data["usage"]["input_tokens_details"] = {"cached_tokens": 100}
+            with patch("subtitler.hosted_inspection.require_api_key", return_value="test"), patch(
+                "subtitler.hosted_inspection.request_json", return_value=data,
+            ) as request:
+                result = provider.inspect(operation="verify", model="gpt-6.1-sol", prompt="inspect",
+                                          schema=schema, reasoning_effort="high", cache_policy="disabled")
+            self.assertEqual(result, {"visible": True})
+            payload = request.call_args.args[2]
+            self.assertEqual(payload["text"]["format"]["schema"], schema)
+            self.assertEqual(payload["service_tier"], "default")
+            self.assertEqual(payload["prompt_cache_options"], {"mode": "explicit"})
+            self.assertAlmostEqual(ledger.total_cost_usd, .00201)
+
+    def test_explicit_standard_tier_requires_response_confirmation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            ledger = ApiUsageLedger()
+            provider = HostedInspectionProvider(ledger, Path(temporary))
+            with patch("subtitler.hosted_inspection.require_api_key", return_value="test"), patch(
+                "subtitler.hosted_inspection.request_json", return_value=response(),
+            ):
+                with self.assertRaisesRegex(SubtitlerError, "service tier"):
+                    provider.inspect(operation="verify", model="gpt-6-luna", prompt="inspect",
+                                     schema=SCHEMA, cache_policy="implicit")
+            self.assertEqual(ledger.rows[0].operation, "verify:unconfirmed_estimate")
+
     def test_request_records_reasoning_cost_and_redacted_diagnostics(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -25,3 +25,15 @@ Evidence
 - Track discoveries, decisions, changed plans, failures, retries, state changes, lore, and outcomes across every source.
 - Build long-horizon threads only from concrete contributing anchors. Present uncertainty when evidence conflicts.
 """
+
+
+NARRATION_SELECTION_POLICY = (
+    "Choose retain/remove/narrate before writing a factual narration reference. "
+    "A factual event list proves what happened, not that it deserves narration. "
+    "Narration must carry viewer-relevant consequence, discovery, setup, plan or causal connection "
+    "that should survive removing the long original process. If the passage only lists options "
+    "examined or actions not taken and nothing important needs to carry forward, prefer removal "
+    "over explaining inactivity. A decision not to act can still matter when its reason or later "
+    "consequence is material; do not require a purchase or success for every worthwhile narration. "
+    "Consider a simple cut and original commentary before adding narration. "
+)

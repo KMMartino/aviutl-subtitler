@@ -1,13 +1,29 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import type { EditorialCheckpointInspection, EditorialCutApplicationResult, EditorialSourceSelection } from "../renderer/lib/types";
+import type { AutoEditPreflightResult, AutoEditSourceSpec, EditorialCheckpointInspection, EditorialCheckpointStatus, EditorialCutApplicationResult, EditorialSourceSelection } from "../renderer/lib/types";
 import type { RuntimePaths } from "./paths";
+import { buildAutoEditProviderArgs, type AutoEditProviderPaths } from "./python";
 
-export function buildEditorialInspectionArgs(checkpoint: string, sources?: EditorialSourceSelection[]): string[] {
+export function buildEditorialInspectionArgs(checkpoint: string, sources?: AutoEditSourceSpec[]): string[] {
   const args = ["-m", "subtitler.editorial_project_cli", "inspect", "--checkpoint", checkpoint];
   for (const source of sources ?? []) args.push("--source-spec", JSON.stringify(source));
   return args;
+}
+
+export function getEditorialCheckpointStatus(paths: RuntimePaths, pythonPath: string, checkpoint: string): Promise<EditorialCheckpointStatus> {
+  return collectEditorialJson(paths, pythonPath, ["-m", "subtitler.editorial_project_cli", "status", "--checkpoint", checkpoint], "Checkpoint status");
+}
+
+export async function preflightAutoEdit(paths: RuntimePaths, pythonPath: string, providers: AutoEditProviderPaths): Promise<AutoEditPreflightResult> {
+  const args = ["-m", "subtitler.editorial_project_cli", "preflight", ...buildAutoEditProviderArgs(providers)];
+  const result = await collectEditorialJson<AutoEditPreflightResult>(paths, pythonPath, args, "Auto-edit preflight");
+  if (typeof result.ready !== "boolean" || typeof result.codex_home !== "string" || !isJsonObject(result.providers)
+    || Object.values(result.providers).some((provider) => !isJsonObject(provider)
+      || typeof provider.status !== "string" || typeof provider.detail !== "string" || typeof provider.remediation !== "string")) {
+    throw new Error("Auto-edit preflight returned an unreadable response.");
+  }
+  return result;
 }
 
 export function buildEditorialApplyCutsArgs(paths: RuntimePaths, reviewProject: string, checkpoint?: string): string[] {
@@ -55,20 +71,29 @@ export async function applyReviewedEditorialCuts(
   }
 }
 
-export async function inspectEditorialCheckpoint(
+export function inspectEditorialCheckpoint(
   paths: RuntimePaths,
   pythonPath: string,
   checkpoint: string,
-  sources?: EditorialSourceSelection[]
+  sources?: AutoEditSourceSpec[]
 ): Promise<EditorialCheckpointInspection> {
-  const args = buildEditorialInspectionArgs(checkpoint, sources);
+  return collectEditorialJson(paths, pythonPath, buildEditorialInspectionArgs(checkpoint, sources), "Checkpoint inspection");
+}
+
+async function collectEditorialJson<T>(paths: RuntimePaths, pythonPath: string, args: string[], label: string): Promise<T> {
   const { stdout, stderr, code } = await collectProcess(pythonPath, args, paths.bundledBackendRoot);
-  if (code !== 0) throw new Error(stderr.trim() || stdout.trim() || `Checkpoint inspection exited with code ${code}.`);
+  if (code !== 0) throw new Error(stderr.trim() || stdout.trim() || `${label} exited with code ${code}.`);
   try {
-    return JSON.parse(stdout) as EditorialCheckpointInspection;
+    const value: unknown = JSON.parse(stdout);
+    if (!isJsonObject(value)) throw new Error();
+    return value as T;
   } catch {
-    throw new Error("Checkpoint inspection returned an unreadable response.");
+    throw new Error(`${label} returned an unreadable response.`);
   }
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export async function findMatchingEditorialCheckpoint(
