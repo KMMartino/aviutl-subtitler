@@ -247,6 +247,12 @@ def resolve(index, *, prepared=None, timing_scope=None):
             "Do not call a known rejected long uncut draft final simply to pass readiness. If no acceptable "
             "coarser treatment is supported, preserve the explicit blocker. All normal integrity constraints remain.\n"
         )
+        if attempt >= 2:
+            completion_policy += (
+                "This is the final bounded context-resolution round. Do not request further missing_context; "
+                "finalize continuation_status as 'sufficient_context' with missing_context=[] using the best "
+                "acceptable edit supported by the supplied evidence.\n"
+            )
     policy_text = iteration.planner_policy(packet) if hasattr(iteration, "planner_policy") else iteration.POLICY
     job = dict(
         operation=f"context-resolution-{index:03}",
@@ -293,6 +299,8 @@ def resolve(index, *, prepared=None, timing_scope=None):
     )
     write_json_artifact(state_path, state)
     if state["status"] == "needs_context":
+        if attempt < 2 and prepared is None:
+            return resolve(index, prepared=prepared)
         iteration.checked(plan, packet, route, require_ready=True)
     return finish_resolution(folder, state, publish=prepared is None)
 

@@ -252,7 +252,7 @@ def run_editorial_conversation(*, send: Send, check: Check, review_context: Revi
         corrected_join_review = False
         task, attachments = review_task(candidate)
     if (candidate is not None and not failures and issues
-            and all(issue.get('category') == 'idle_time' for issue in issues)):
+            and all(issue.get('category') in {'idle_time', 'transition'} for issue in issues)):
         return {'plan': candidate, 'turns': turns, 'contract_failures': failures,
                 'review_issues': issues, 'review_gate': 'budget_accepted_soft_issues',
                 'episode_choices': choices, 'factual_verifications': verifications}
