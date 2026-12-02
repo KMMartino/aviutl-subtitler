@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -143,13 +144,22 @@ class AutoEditBridgeTests(unittest.TestCase):
         self.assertEqual(verify(self.output)["paired_segments"], 1)
         self.assertTrue(handoff.is_file())
         self.assertFalse(self.output.with_name("final-mistake-reaction.exo").exists())
+        ktm = self.output.with_suffix(".ktm")
+        module = tomllib.loads(ktm.read_text(encoding="utf-8"))
+        self.assertEqual(module["format"], "ktm/1")
+        self.assertEqual(len(module["video"]), 2)
+        self.assertEqual(len(module["audio"]), 2)
         assembled = self.output.read_bytes()
+        assembled_ktm = ktm.read_bytes()
         self.output.unlink()
+        ktm.unlink()
         self.run_worker(dict(self.options, source=None, title=None))
         self.assertEqual(calls, list(STAGES))
         self.assertEqual(self.output.read_bytes(), assembled)
+        self.assertEqual(ktm.read_bytes(), assembled_ktm)
         status = self.call_cli("status", "--checkpoint", str(self.checkpoint))
         self.assertEqual(status["status"], "complete")
+        self.assertEqual(status["auto_edit"]["outputs"]["ktm_path"], str(ktm))
         self.assertEqual(status["auto_edit"]["outputs"]["narration_exo_paths"], [str(handoff)])
 
     def test_single_file_export_preserves_two_media_layers_and_native_transition(self):
