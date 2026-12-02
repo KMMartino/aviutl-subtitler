@@ -312,10 +312,16 @@ def _probe(path: Path) -> dict[str, int]:
         rate = Fraction(video["avg_frame_rate"])
         if abs(rate - 60) > Fraction(1, 1000):
             raise SubtitlerError(f"Auto-edit requires 60 fps video: {path}")
-        if not any(stream["codec_type"] == "audio" for stream in data["streams"]):
+        audio_streams = [stream for stream in data["streams"] if stream["codec_type"] == "audio"]
+        if not audio_streams:
             raise SubtitlerError(f"Auto-edit requires an audio track: {path}")
         duration = round(float(data["format"]["duration"]) * 1000)
-        return dict(duration_ms=duration, width=int(video["width"]), height=int(video["height"]))
+        return dict(
+            duration_ms=duration,
+            width=int(video["width"]),
+            height=int(video["height"]),
+            audio_tracks=len(audio_streams),
+        )
     except (KeyError, ValueError, ZeroDivisionError, StopIteration, subprocess.SubprocessError) as exc:
         raise SubtitlerError(f"Could not probe a video and audio stream in {path}.") from exc
 
@@ -404,8 +410,12 @@ def _new_project(spec: dict[str, Any], title: str) -> dict[str, Any]:
             title, "Auto-edit", 1000, max(1000, duration), output_locale="ja", processing_locale="ja"
         ),
     )
+    single_multitrack = not paired and gp.get("audio_tracks", 1) >= 3
     project["sources"][0]["auto_edit_media"] = dict(
-        visual_duration_ms=gp["duration_ms"], audio_duration_ms=mp["duration_ms"]
+        visual_duration_ms=gp["duration_ms"],
+        audio_duration_ms=mp["duration_ms"],
+        mic_audio_track=1 if single_multitrack else 0,
+        game_audio_track=2 if single_multitrack else 0,
     )
     return project
 
@@ -443,6 +453,10 @@ def _prepare(root: Path, source: dict[str, Any], title: str) -> tuple[dict[str, 
         alignment_model=stored.get("alignment_model", alignment),
         alignment_offline=stored.get("alignment_offline", Path(alignment).is_dir()),
     )
+    media = source.get("auto_edit_media", {})
+    if media.get("mic_audio_track") or media.get("game_audio_track"):
+        config["mic_audio_track"] = int(media.get("mic_audio_track", 0))
+        config["game_audio_track"] = int(media.get("game_audio_track", 0))
     if stored and stored != config:
         raise SubtitlerError("Workspace configuration differs from this auto-edit checkpoint.")
     if not stored:

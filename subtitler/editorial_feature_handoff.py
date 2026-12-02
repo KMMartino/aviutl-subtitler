@@ -35,7 +35,24 @@ def compose_feature_packet(packet: dict[str, Any], features: dict[str, Any]) -> 
         if any(r["source_id"] != result["source_id"]
                or r["source_digest"] != features["game_digest"] for r in rows):
             raise ValueError("Visual protection borrows foreign evidence")
-        result[key] = [deepcopy(r) for r in rows if r["start_ms"] <= b and r["end_ms"] >= a]
+        existing_refined = {
+            r["id"]: r
+            for r in result.get(key, [])
+            if isinstance(r, dict)
+            and r.get("timing_basis") == "native_subtitle_display_step"
+            and r.get("source_id") == result["source_id"]
+            and r.get("source_digest") == features["game_digest"]
+        } if key in ("protected_game_dialogue", "optional_game_dialogue") else {}
+        updated = []
+        for r in rows:
+            if not (r["start_ms"] <= b and r["end_ms"] >= a):
+                continue
+            prev = existing_refined.get(r.get("id"))
+            if prev is not None and prev.get("coarse_display_ms") == [r["start_ms"], r["end_ms"]]:
+                updated.append(deepcopy(prev))
+            else:
+                updated.append(deepcopy(r))
+        result[key] = updated
     vocal = features["vocal_observations"]
     if any(r["source_id"] != result["source_id"] or r["source_digest"] != features["mic_digest"]
            or r["exact_cut_authority"] or r["lexical_replacement_allowed"]

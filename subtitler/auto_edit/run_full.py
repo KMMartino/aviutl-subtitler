@@ -796,10 +796,14 @@ PLAN_SCHEMA = {
 
 
 def bind(root, config, state):
-    global ROOT, CONFIG, STATE, GAME, MIC, DURATION, SID, START
+    global ROOT, REPO, CONFIG, STATE, GAME, MIC, DURATION, SID, START, MIC_AUDIO_TRACK, GAME_AUDIO_TRACK
     global BUDGET, IO, WRITE, FRAME_CACHE, INVOCATION_ID
-    ROOT, CONFIG, STATE = root, config, state
+    from subtitler.config import project_root
+
+    ROOT, REPO, CONFIG, STATE = root, project_root(), config, state
     GAME, MIC = Path(config["game"]), Path(config["facecam"])
+    MIC_AUDIO_TRACK = int(config.get("mic_audio_track", 0))
+    GAME_AUDIO_TRACK = int(config.get("game_audio_track", 0))
     DURATION, SID = config["duration_ms"], config["source_id"]
     START = time.monotonic()
     BUDGET, IO, WRITE, FRAME_CACHE, INVOCATION_ID = canonical_runtime.resources(root, config)
@@ -818,12 +822,14 @@ def save(path, value):
 
 
 DECISION_MODEL = "gpt-6-luna"
+ALLOWED_DECISION_MODELS = (DECISION_MODEL, "pplx-decider-v1.2", "pplx-decider-flash-v1.2", "pplx-decider-v1.3")
 
 
 def classify(folder, frames, questions, context, *, budget, model=DECISION_MODEL, repo=None):
     """Apply the typed Decisions contract using the subscription transport."""
-    if model != DECISION_MODEL:
+    if model not in ALLOWED_DECISION_MODELS:
         raise ValueError("Auto-edit decisions require Codex Luna")
+    effective_model = DECISION_MODEL
     properties = {}
     for question in questions:
         fields = {"type": {"type": "string", "enum": [question["type"]]}}
@@ -852,7 +858,7 @@ def classify(folder, frames, questions, context, *, budget, model=DECISION_MODEL
     result = inspect(
         dict(
             operation="typed-decisions",
-            model=model,
+            model=effective_model,
             reasoning_effort="high",
             schema=schema,
             images=[frame["path"] for frame in frames],
@@ -1138,7 +1144,7 @@ def audio(term_source=None):
                     "-i",
                     str(MIC),
                     "-map",
-                    "0:a:0",
+                    f"0:a:{MIC_AUDIO_TRACK}",
                     "-vn",
                     "-af",
                     "apad",
@@ -1685,9 +1691,25 @@ def export(plans, speech):
                 for visual in [scene, *scene.get("shared_voice_members", [])]:
                     fixed_scenes.append(dict(start_ms=visual["visual_start_ms"], end_ms=visual["visual_end_ms"]))
     scenes = cutscene_markers(rows, fixed_scenes)
+    from subtitler.exo import time_to_frame
     from subtitler.narration_consolidation_markers import coincident_fact_markers
 
+    def _non_overlapping_markers(markers):
+        ordered = sorted(markers, key=lambda m: (m.start_time, m.end_time))
+        cleaned = []
+        prev_end_frame = 0
+        for m in ordered:
+            start_frame = max(time_to_frame(m.start_time, 60), prev_end_frame + 1)
+            end_frame = time_to_frame(m.end_time, 60) - 1
+            if end_frame < start_frame:
+                continue
+            cleaned.append(ExoMarker((start_frame - 1) / 60, end_frame / 60, m.text))
+            prev_end_frame = end_frame
+        return cleaned
+
     facts = coincident_fact_markers(facts)
+    topics = _non_overlapping_markers(topics)
+    voices = _non_overlapping_markers(voices)
     path = review_media.review(
         ROOT,
         load(ROOT / "source.json"),

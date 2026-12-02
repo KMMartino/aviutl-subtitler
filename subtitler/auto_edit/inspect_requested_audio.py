@@ -36,7 +36,7 @@ def native_samples(run, lo, hi, audio_role):
                 "-t",
                 str((hi - lo) / 1000),
                 "-map",
-                "0:a:0",
+                f"0:a:{getattr(run, 'GAME_AUDIO_TRACK', 0)}",
                 "-vn",
                 "-ac",
                 "1",

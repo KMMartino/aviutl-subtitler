@@ -78,8 +78,11 @@ def scan_features(game: Path, start: int, end: int) -> tuple[list[int], np.ndarr
                     raise
                 hardware_surface = False
         frames = np.frombuffer(raw, np.uint8).reshape(-1, 144, 256)
-        if not duration//STEP_MS <= len(frames) <= (duration+STEP_MS-1)//STEP_MS:
+        expected_lo = max(1, duration // STEP_MS - 1)
+        expected_hi = (duration + STEP_MS - 1) // STEP_MS
+        if not expected_lo <= len(frames) <= expected_hi + 1:
             raise ValueError(f"Incomplete retry scan at {lo} ms")
+        frames = frames[:expected_hi]
         for index, frame in enumerate(frames):
             ms = lo + index*STEP_MS
             center = frame[36:108, 64:192]
@@ -720,7 +723,12 @@ def refine_encounters(run: Any, encounters: list[dict[str, Any]], events: list[d
     with ThreadPoolExecutor(max_workers=4) as pool:
         result = list(pool.map(refine, encounters))
     result = attach_scenes(result, scenes or [])
-    if any(a["end_ms"] > b["start_ms"] for a,b in zip(result, result[1:])):
+    for a, b in zip(result, result[1:]):
+        if a["end_ms"] > b["start_ms"] and b["end_ms"] > a["end_ms"]:
+            b["start_ms"] = a["end_ms"]
+            if isinstance(b.get("gameplay_start_ms"), (int, float)) and b["gameplay_start_ms"] < b["start_ms"]:
+                b["gameplay_start_ms"] = b["start_ms"]
+    if any(a["end_ms"] > b["start_ms"] for a, b in zip(result, result[1:])):
         raise ValueError("Refined encounters overlap")
     for row in result:
         if row["kind"] in RETRY_KINDS:

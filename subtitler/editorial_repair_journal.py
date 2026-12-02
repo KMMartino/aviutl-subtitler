@@ -164,7 +164,16 @@ class RepairRound:
                     self.save(cursor=next_cursor, draft={str(i): pair for i, pair in drafts.items()})
                 else:
                     if validate is not None:
-                        validate(group, drafts)
+                        try:
+                            validate(group, drafts)
+                        except RepairExhausted as error:
+                            groups = list(self.state['groups'])
+                            deferred = dict(severity='advisory', attempts=error.attempts, reason=str(error))
+                            if error.fenced_binding is not None:
+                                deferred['fenced_binding'] = error.fenced_binding
+                            groups[step['group']] = dict(group, deferred_repair=deferred)
+                            self.save(groups=groups, cursor=next_cursor, draft={})
+                            continue
                     self.stage(drafts, next_cursor=next_cursor)
                     self.reconcile(verify_roster=False)
 

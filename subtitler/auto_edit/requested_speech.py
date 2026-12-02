@@ -129,8 +129,8 @@ def collect(run, packet, requests, folder, *, padding_ms=1500):
             backend = run.ExistingPipelineBackend(
                 run.load_workflow_config("hosted", target / "config.json"), usage, run.PipelineProfiler(False, None)
             )
-            with run.BUDGET.slot("requested_hosted_speech"):
-                result = asdict(backend.transcribe(clip_request, alignment_lock=GPU_LOCK))
+            with run.BUDGET.slot("requested_hosted_speech"), GPU_LOCK:
+                result = asdict(backend.transcribe(clip_request))
             run.save(target / "usage.json", [asdict(r) for r in usage.rows])
             return result, usage.total_cost_usd
 

@@ -30,8 +30,10 @@ def parallel(run, owners, callback):
 
 def whole_omission(item):
     return (
-        item["packet"].get("retry_whole") or item["packet"].get("macro_culling", {}).get("decision") == "omit_whole"
-    ) and all(s["treatment"] == "remove" for s in item["draft"]["sections"])
+        (item["packet"].get("retry_whole") or item["packet"].get("macro_culling", {}).get("decision") == "omit_whole")
+        and item["draft"].get("continuation_status") == "sufficient_context"
+        and all(s["treatment"] == "remove" for s in item["draft"]["sections"])
+    )
 
 
 def finish(run, iteration, snapshots):

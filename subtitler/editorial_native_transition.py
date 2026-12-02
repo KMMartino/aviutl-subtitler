@@ -37,8 +37,13 @@ def add_scene_change(text: str, sample: str, *, incoming_frame: int, duration_fr
            and int(original[s]['end']) >= incoming_frame
            for s in original.sections() if s.isdecimal()):
         raise ValueError('Transition layer overlaps this join')
-    if any(int(original[s].get('layer', '0')) <= transition_layer and original[s].get('_name') == 'テキスト'
-           for s in original.sections()):
+    if any(
+        int(original[s].get('layer', '0')) <= transition_layer
+        and original.has_section(f'{s}.0')
+        and original[f'{s}.0'].get('_name') == 'テキスト'
+        for s in original.sections()
+        if s.isdecimal()
+    ):
         raise ValueError('Text markers cannot occupy native transition media layers')
     # Copy the exact filter values; never reserialize the original EXO objects.
     filter_section = sections[0]

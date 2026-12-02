@@ -72,7 +72,22 @@ def cross_owner_packet(owners, join, *, export_join=None):
         "protected_visual_transitions",
     ]:
         records = [r for p in needed for r in p.get(field, [])]
-        packet[field] = list({json.dumps(r, sort_keys=True): r for r in records}.values())
+        if field in ("protected_game_dialogue", "optional_game_dialogue"):
+            by_id: dict[str, dict] = {}
+            for r in records:
+                gid = r.get("id")
+                if not gid:
+                    by_id[json.dumps(r, sort_keys=True)] = r
+                    continue
+                prev = by_id.get(gid)
+                if prev is None or (
+                    r.get("timing_basis") == "native_subtitle_display_step"
+                    and prev.get("timing_basis") != "native_subtitle_display_step"
+                ):
+                    by_id[gid] = r
+            packet[field] = list(by_id.values())
+        else:
+            packet[field] = list({json.dumps(r, sort_keys=True): r for r in records}.values())
     times = {b["source_ms"] for p in needed for b in p["boundaries"]}
     times.update([left["end_ms"], right["start_ms"]])
     packet["boundaries"] = [dict(id=f"assembled-{t}", source_ms=t) for t in sorted(times)]
@@ -181,9 +196,15 @@ def apply_cross_owner_transitions(owners, joins, *, fade_frames=CROSS_OWNER_FADE
     return updated, applied
 
 
-def inspect(run, owners, joins, folder, *, assess, assessment_version=None, cache_root=None, review_bindings=None,
+def inspect(run, owners, joins, folder, *, assess=None, assessment_version=None, cache_root=None, review_bindings=None,
             model="gpt-6-luna", reasoning_effort="high"):
     """Review cross-owner gaps using the caller's source motion assessor."""
+    if assess is None:
+        from .auto_edit import join_assessment as _join_assessment
+
+        assess = _join_assessment.assess
+        if assessment_version is None:
+            assessment_version = _join_assessment.ASSESSMENT_VERSION
     pending = [
         j for j in joins if not j.get("source_edge_omission") and j["left"]["owner"] != j["right"]["owner"] and j["left"]["end_ms"] != j["right"]["start_ms"]
     ]

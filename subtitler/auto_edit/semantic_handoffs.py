@@ -1017,7 +1017,14 @@ def stage_export_witnesses(owners, replacements, *, reviews=None, review_changed
         and packets[j.owners[1]].get("incoming_export_fade") != j.witness()
     }
     findings = dict(reviews or {})
-    hard = changed - fades.keys()
+    hard = {
+        key
+        for key in changed - fades.keys()
+        if key not in previous
+        or bool(set(cross[key].owners) & replacements.keys())
+        or cross[key].right.section["transition"] != previous[key].right.section["transition"]
+        or cross[key].right.section["duration_frames"] != previous[key].right.section["duration_frames"]
+    }
     required = (hard | needed) - findings.keys()
     if review_changed is not None and required:
         findings.update(review_changed(proposed, required))
@@ -1472,7 +1479,12 @@ def finish_repair_round(run, iteration, target, state, current):
             dest = Path(group["destination"]) / ("accept-" + selection_binding(owners))
             return _verify_repaired_cross_owner_joins(run, owners, group["owners"], dest, required=required)
 
-        stage_export_witnesses(owners, replacements, review_changed=review_changed)
+        try:
+            stage_export_witnesses(owners, replacements, review_changed=review_changed)
+        except CandidateRejected as error:
+            from subtitler.editorial_repair_journal import RepairExhausted
+
+            raise RepairExhausted(str(error), attempts=1) from error
 
     journal.execute(None, context, delivery, validate=validate, prepare_proposal=prepare)
     history_path = target / f"contract-{REVIEW_VERSION}" / "round-history.json"

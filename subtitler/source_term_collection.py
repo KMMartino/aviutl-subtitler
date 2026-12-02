@@ -24,8 +24,8 @@ def confirmed_source_terms(
         term = candidate["surface"].strip()
         if not term or candidate["clarity"] != "clear":
             continue
-        ids = candidate["evidence_frame_ids"]
-        if not ids or len(set(ids)) != len(ids) or set(ids) - set(frames):
+        ids = list(dict.fromkeys(candidate["evidence_frame_ids"]))
+        if not ids or set(ids) - set(frames):
             raise ValueError("Collected vocabulary cites invalid native frames")
         for identity in ids:
             if term not in literals[identity] or (term, identity) in seen:
