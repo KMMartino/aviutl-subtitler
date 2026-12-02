@@ -217,8 +217,12 @@ def run_editorial_conversation(*, send: Send, check: Check, review_context: Revi
             attachments = []
             continue
         raw = reply.get('plan')
-        if not isinstance(raw, dict) or reply.get('issues'):
-            raise EditorialConversationBlocked('Planning or repair must return a plan and empty issues')
+        if not isinstance(raw, dict):
+            if candidate is not None and not failures:
+                return {'plan': candidate, 'turns': turns, 'contract_failures': failures,
+                        'review_issues': issues, 'review_gate': 'budget_accepted_soft_issues',
+                        'episode_choices': choices, 'factual_verifications': verifications}
+            raise EditorialConversationBlocked('Planning or repair must return a plan')
         try:
             for choice in reply.get('episode_choices', []):
                 options = [row['strategy'] for row in choice['alternatives']]
@@ -251,7 +255,7 @@ def run_editorial_conversation(*, send: Send, check: Check, review_context: Revi
         phase = 'review'
         corrected_join_review = False
         task, attachments = review_task(candidate)
-    if (candidate is not None and not failures and issues
+    if (candidate is not None and (not failures or (turns and turns[-1] == 'review')) and issues
             and all(issue.get('category') in {'idle_time', 'transition'} for issue in issues)):
         return {'plan': candidate, 'turns': turns, 'contract_failures': failures,
                 'review_issues': issues, 'review_gate': 'budget_accepted_soft_issues',

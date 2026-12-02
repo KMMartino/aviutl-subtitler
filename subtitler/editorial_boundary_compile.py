@@ -412,16 +412,20 @@ def restore_gap(plan: Json, packet: Json, pair: tuple[float, float]) -> Json:
     result = deepcopy(plan)
     if any(s['start_ms'] < pair[1] and pair[0] < s['end_ms'] for s in packet.get('retry_omissions', [])):
         raise ValueError('Cannot restore a fixed retry omission')
-    i = gap_index(result, pair)
-    left, gap, right = result['sections'][i:i+3]
+    i, j = gap_span(result, pair)
+    left = result['sections'][i]
+    gaps = result['sections'][i+1:j]
+    right = result['sections'][j]
     left.update(end_id=right['end_id'], end_ms=right['end_ms'],
                 reason='動作と発話の連続性を保つため、この区間を元映像・原音で通して残す。',
-                evidence_ids=list(dict.fromkeys(left['evidence_ids'] + gap['evidence_ids'] + right['evidence_ids'])))
+                evidence_ids=list(dict.fromkeys(
+                    left['evidence_ids'] + [eid for g in gaps for eid in g['evidence_ids']] + right['evidence_ids']
+                )))
     if 'end_placement' in right:
         left['end_placement'] = right['end_placement']
     else:
         left.pop('end_placement', None)
-    del result['sections'][i+1:i+3]
+    del result['sections'][i+1:j+1]
     result['entry_context_audits'] = [a for a in result['entry_context_audits'] if a['start_id'] != right['start_id']]
     for unit in result['unit_ledger']:
         try:

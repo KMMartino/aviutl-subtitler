@@ -373,33 +373,76 @@ def vet_dictionary(collector, entries):
             )
             for key, rows in groups.items()
         ]
-        obj = collector.obj
-        schema = obj(
-            dict(
-                decisions=obj(
-                    {
-                        key: obj(
-                            dict(
-                                action=dict(type="string", enum=["discard", "merge", "local", "file"]),
-                                canonical_id=dict(type="string"),
-                            )
-                        )
-                        for key in groups
-                    }
-                )
-            )
-        )
         prompt = VETTING_POLICY + "\n" + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        all_keys = list(groups)
+        compact_index = [dict(id=r["id"], term=r["term"]) for r in payload]
+        payload_by_id = {r["id"]: r for r in payload}
         for attempt in range(2):
             # Preserve the initial review and key its repair by the actual feedback.
             suffix = str(attempt) if not attempt else hashlib.sha256(prompt.encode()).hexdigest()[:16]
             name = f"{VOCABULARY_FOLDER}/dictionary-vetting-v{DICTIONARY_SELECTION_VERSION}-{suffix}"
-            # Perplexity accepts up to 128 named questions. Keep the whole-file
-            # lexical context in a single Codex call for larger inventories.
             if len(groups) <= 128:
                 selection = _text_vocabulary_decisions(run, run.ROOT / "features" / name, prompt, groups)
             else:
-                selection = collector.query(name, schema, prompt, [])
+                # Chunk large long-stream inventories so each vetting call stays
+                # well within schema size and Codex timeout bounds.
+                batch_size = 100
+                chunks = [all_keys[i : i + batch_size] for i in range(0, len(all_keys), batch_size)]
+
+                def vet_chunk(chunk_pair):
+                    chunk_index, chunk_keys = chunk_pair
+                    chunk_groups = {k: groups[k] for k in chunk_keys}
+                    chunk_payload = [payload_by_id[k] for k in chunk_keys]
+                    chunk_prompt = (
+                        VETTING_POLICY
+                        + "\nVet ONLY the items in target_candidates. You may merge into any canonical_id from all_candidate_ids.\n"
+                        + json.dumps(
+                            dict(target_candidates=chunk_payload, all_candidate_ids=compact_index),
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        )
+                    )
+                    if attempt:
+                        chunk_prompt += "\n" + prompt.split("\nFix this invalid decision set:", 1)[-1]
+                    return _text_vocabulary_decisions(
+                        run,
+                        run.ROOT / "features" / f"{name}-chunk-{chunk_index:03}",
+                        chunk_prompt,
+                        chunk_groups,
+                    )["decisions"]
+
+                with ThreadPoolExecutor(max_workers=min(8, run.BUDGET.luna_limit)) as pool:
+                    merged_decisions = {}
+                    for part in pool.map(vet_chunk, enumerate(chunks)):
+                        merged_decisions.update(part)
+                # Resolve cross-chunk merge cycles, chains, and merges-to-discard
+                # deterministically before validation.
+                normalized = {k: dict(v) for k, v in merged_decisions.items()}
+                for key in sorted(normalized):
+                    if normalized[key].get("action") != "merge":
+                        continue
+                    visited = [key]
+                    cur = normalized[key].get("canonical_id", "")
+                    while cur in normalized and normalized[cur].get("action") == "merge":
+                        if cur in visited:
+                            cycle = visited[visited.index(cur) :]
+                            root_id = min(cycle)
+                            normalized[root_id] = dict(action="file", canonical_id=root_id)
+                            for member in visited:
+                                if member != root_id:
+                                    normalized[member] = dict(action="merge", canonical_id=root_id)
+                            cur = root_id
+                            break
+                        visited.append(cur)
+                        cur = normalized[cur].get("canonical_id", "")
+                    else:
+                        if cur not in normalized or normalized[cur].get("action") == "discard":
+                            for member in visited:
+                                normalized[member] = dict(action="discard", canonical_id="")
+                        else:
+                            for member in visited:
+                                normalized[member] = dict(action="merge", canonical_id=cur)
+                selection = dict(decisions=normalized)
             try:
                 entries = vet_recognition_terms(groups, selection["decisions"])
                 break

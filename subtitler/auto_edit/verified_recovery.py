@@ -386,6 +386,8 @@ def recover(run, packet, base, folder, review, findings, validate, make_job, pri
                     plan = moved
                     continue
             restoration_reasons[failed] = reason
+            if is_retry_locked(failed):
+                return plan, restored_pairs, None
             try:
                 plan = validate(restore_gap(plan, packet, failed), packet)
             except ValueError as exc:
@@ -398,12 +400,18 @@ def recover(run, packet, base, folder, review, findings, validate, make_job, pri
     candidates = {}
     for n, target in enumerate(targets):
         pair = target["out_ms"], target["in_ms"]
+        locked_retry = any(
+            s["start_ms"] < pair[1] and pair[0] < s["end_ms"] for s in packet.get("retry_omissions", [])
+        )
         restored = try_restore(base, pair)
         if fallback is base:
-            fallback = restored
+            fallback = restored if restored is not None else (base if locked_retry else None)
         elif fallback is not None:
-            fallback = try_restore(fallback, pair) if restored is not None else None
-        i = gap_index(base, pair)
+            if restored is not None:
+                fallback = try_restore(fallback, pair)
+            elif not locked_retry:
+                fallback = None
+        i, _ = gap_span(base, pair)
         rejections = [dict(kind="rejected_pair", out_ms=a, in_ms=b) for a, b in dict.fromkeys([pair, *prior])]
         if target.get("arrival_black_lead"):
             lead = target["arrival_black_lead"]
@@ -542,7 +550,11 @@ def recover(run, packet, base, folder, review, findings, validate, make_job, pri
                 ),
                 rejections=rejections,
                 verified_options=opts,
-                fallback=dict(option_id="restore_gap") if restored is not None else None,
+                fallback=(
+                    dict(option_id="restore_gap")
+                    if restored is not None
+                    else (dict(option_id="keep_locked_retry") if locked_retry and not opts else None)
+                ),
             )
         )
     menu = dict(
@@ -571,7 +583,7 @@ def recover(run, packet, base, folder, review, findings, validate, make_job, pri
                 dict(
                     option_id=dict(
                         type="string",
-                        enum=(["restore_gap"] if m["fallback"] else [])
+                        enum=([m["fallback"]["option_id"]] if m["fallback"] else [])
                         + [o["option_id"] for o in m["verified_options"]],
                     ),
                     ledger=dict(type="array", items=schema["unit_ledger"]["items"]),
@@ -612,6 +624,10 @@ def recover(run, packet, base, folder, review, findings, validate, make_job, pri
                 reply = selection[str(n)]
                 option = reply["option_id"]
                 pair = m["target"]
+                if option == "keep_locked_retry":
+                    if not m["fallback"] or m["fallback"].get("option_id") != "keep_locked_retry":
+                        raise ValueError("Locked retry retention outside verified menu")
+                    continue
                 if option == "restore_gap":
                     if not m["fallback"]:
                         raise ValueError("Restoration outside verified menu")
@@ -622,7 +638,7 @@ def recover(run, packet, base, folder, review, findings, validate, make_job, pri
                 opt = next((o for o in m["verified_options"] if o["option_id"] == option), None)
                 if opt is None:
                     raise ValueError("Choice outside verified menu")
-                i = gap_index(proposed, pair)
+                i, _ = gap_span(proposed, pair)
                 proposed = move_pair(proposed, packet, pair, (opt["out_ms"], opt["in_ms"]))
                 left, _, right = proposed["sections"][i : i + 3]
                 for field, updates, key, allowed in (
@@ -709,6 +725,10 @@ def recover(run, packet, base, folder, review, findings, validate, make_job, pri
             if verdict["decision"] == "target_failure":
                 chosen = []
                 plan = fallback
+            elif verdict["decision"] == "unrelated_defect" and any(
+                (m.get("fallback") or {}).get("option_id") == "keep_locked_retry" for m in menus
+            ):
+                pass
             elif verdict["decision"] != "accept":
                 raise EditorialConversationBlocked(str(verdict))
     if plan is None:

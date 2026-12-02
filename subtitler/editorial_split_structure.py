@@ -508,8 +508,35 @@ def build_structure(run: Any, frames: list[dict[str, Any]], observations: list[d
     run.save(folder/'consolidation-cards.json', dict(events=owned_cards, version=VERSION,
         policy='Each source sample belongs to its collection core once. observed_extent_ms retains context evidence; '
                'first/last references own only the core. Sample gaps are not invented durations.'))
-    job = consolidation_request(run, owned_cards)
-    proposed = checked(run, job, folder/'event-consolidation', lambda v: resolve_merge(v, owned_cards, frames, observations))
+    if len(owned_cards) <= 180:
+        job = consolidation_request(run, owned_cards)
+        proposed = checked(run, job, folder/'event-consolidation', lambda v: resolve_merge(v, owned_cards, frames, observations))
+    else:
+        chunk_size = 120
+        card_chunks = [owned_cards[i:i+chunk_size] for i in range(0, len(owned_cards), chunk_size)]
+
+        def consolidate_chunk(pair: tuple[int, list[dict[str, Any]]]) -> dict[str, Any]:
+            idx, chunk_cards = pair
+            lo_ms = min(c['start_ms'] for c in chunk_cards)
+            hi_ms = max(c['end_ms'] for c in chunk_cards)
+            chunk_frames = [f for f in frames if lo_ms <= f['source_ms'] < hi_ms]
+            chunk_job = dict(consolidation_request(run, chunk_cards),
+                             operation=f'source-event-consolidation-{idx:03}')
+            part = checked(run, chunk_job, folder/'event-consolidation'/f'chunk-{idx:03}',
+                           lambda v: resolve_merge(v, chunk_cards, chunk_frames, observations))
+            prefix = f'c{idx:02}-'
+            id_map = {e['id']: prefix+e['id'] for e in part['events']}
+            events = [dict(e, id=id_map[e['id']]) for e in part['events']]
+            links = [dict(lk, from_id=id_map.get(lk['from_id'], lk['from_id']),
+                          to_id=id_map.get(lk['to_id'], lk['to_id'])) for lk in part['links']]
+            return dict(events=events, links=links)
+
+        with ThreadPoolExecutor(max_workers=min(6, run.BUDGET.luna_limit)) as pool:
+            chunk_results = list(pool.map(consolidate_chunk, enumerate(card_chunks)))
+        proposed = dict(
+            events=sorted([e for r in chunk_results for e in r['events']], key=lambda e: (e['start_ms'], e['end_ms'])),
+            links=[lk for r in chunk_results for lk in r['links']],
+        )
     merge_seconds = time.monotonic()-merge_started
     link_started = time.monotonic()
 

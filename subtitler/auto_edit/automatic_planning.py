@@ -54,31 +54,36 @@ def propose(run, packet, folder, make_job, validate):
         if hasattr(run, "save"):
             run.save(id_path, dict(request_id=req_id))
     turns = ["plan"]
-    try:
-        candidate = validate(value, packet)
-    except ValueError as error:
-        target = folder / "contract-repair"
-        repair = dict(
-            job,
-            operation=job["operation"] + "-contract-repair",
-            prompt=job["prompt"]
-            + "\nCorrect only this contract failure:\n"
-            + json.dumps(dict(candidate=value, failure=str(error)), ensure_ascii=False),
-        )
-        repair_id = request_identity(repair)
-        repair_id_path = target / "request-id.json"
-        if (
-            (target / "result.json").exists()
-            and repair_id_path.exists()
-            and run.load(repair_id_path).get("request_id") == repair_id
-        ):
-            value = run.load(target / "result.json")
-        else:
-            value = run.inspect(repair, target)
-            if hasattr(run, "save"):
-                run.save(repair_id_path, dict(request_id=repair_id))
-        candidate = validate(value, packet)
-        turns.append("contract-repair")
+    candidate = None
+    for repair_attempt in range(3):
+        try:
+            candidate = validate(value, packet)
+            break
+        except ValueError as error:
+            if repair_attempt == 2:
+                raise
+            target = folder / ("contract-repair" if repair_attempt == 0 else f"contract-repair-{repair_attempt}")
+            repair = dict(
+                job,
+                operation=job["operation"]
+                + ("-contract-repair" if repair_attempt == 0 else f"-contract-repair-{repair_attempt}"),
+                prompt=job["prompt"]
+                + "\nCorrect only this contract failure:\n"
+                + json.dumps(dict(candidate=value, failure=str(error)), ensure_ascii=False),
+            )
+            repair_id = request_identity(repair)
+            repair_id_path = target / "request-id.json"
+            if (
+                (target / "result.json").exists()
+                and repair_id_path.exists()
+                and run.load(repair_id_path).get("request_id") == repair_id
+            ):
+                value = run.load(target / "result.json")
+            else:
+                value = run.inspect(repair, target)
+                if hasattr(run, "save"):
+                    run.save(repair_id_path, dict(request_id=repair_id))
+            turns.append("contract-repair")
     return candidate, turns
 
 

@@ -93,6 +93,8 @@ def dense_candidates(run: Any) -> list[dict[str, Any]]:
         str(len(stamps)),
         "-start_number",
         "0",
+        "-strict",
+        "unofficial",
         "-y",
         str(folder / "%09d.jpg"),
     ]

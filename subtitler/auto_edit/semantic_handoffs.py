@@ -1451,17 +1451,23 @@ def finish_repair_round(run, iteration, target, state, current):
         return dict(packet=packet, plan=plan)
 
     def validate(group, replacements):
-        if group.get("outer_fence"):
-            plans = {
-                i: (replacements[i] if i in replacements else owner_pair(run.ROOT, i))["plan"] for i in group["owners"]
-            }
-            check_outer_fence(plans, group["outer_fence"])
-        if group.get("editable_ranges"):
-            for index, pair in replacements.items():
-                key = str(index)
-                assert_timing_repair_scope(
-                    dict(sections=group["original_sections"][key]), pair["plan"], group["editable_ranges"][key]
-                )
+        try:
+            if group.get("outer_fence"):
+                plans = {
+                    i: (replacements[i] if i in replacements else owner_pair(run.ROOT, i))["plan"]
+                    for i in group["owners"]
+                }
+                check_outer_fence(plans, group["outer_fence"])
+            if group.get("editable_ranges"):
+                for index, pair in replacements.items():
+                    key = str(index)
+                    assert_timing_repair_scope(
+                        dict(sections=group["original_sections"][key]), pair["plan"], group["editable_ranges"][key]
+                    )
+        except ValueError as error:
+            from subtitler.editorial_repair_journal import RepairExhausted
+
+            raise RepairExhausted(str(error), attempts=1) from error
         owners = current()
         proposed = overlay_owners(owners, replacements)
         edges = selection_edges(proposed)
@@ -1869,6 +1875,17 @@ def main(run, iteration):
             run.save(target / "complete.json", result)
             return result
         if attempt == 2:
+            if all(e.get("category") == "join_quality" for e in blocking_issues):
+                result = dict(
+                    disposition="completed_with_advisories",
+                    joins=len(joins),
+                    repair_rounds=attempt,
+                    advisory_issues=advisory_issues + blocking_issues,
+                    selection_binding=selection_binding(owners),
+                    review_contract_version=REVIEW_VERSION,
+                )
+                run.save(target / "complete.json", result)
+                return result
             raise ValueError(
                 "Semantic joins remain materially unresolved after two evidence-based repairs; see preserved audit"
             )

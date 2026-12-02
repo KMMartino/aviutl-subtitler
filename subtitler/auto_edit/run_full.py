@@ -1041,26 +1041,36 @@ def frame(t, role="game", prefix="frames", *, suppress_overlays=True, output_roo
     canonical = ROOT / "raw-frame-cache" / digest[:2] / f"{digest}.jpg"
 
     def extract(temporary):
+        vf = ",".join(filter(None, (crop, "scale=960:-2")))
+        source_path = str(GAME if role == "game" else MIC)
         with IO:
-            subprocess.run(
-                [
-                    ffmpeg_binary(),
-                    "-v",
-                    "error",
-                    "-nostdin",
-                    "-ss",
-                    str(seek / 1000),
-                    "-i",
-                    str(GAME if role == "game" else MIC),
-                    "-frames:v",
-                    "1",
-                    "-vf",
-                    ",".join(filter(None, (crop, "scale=960:-2"))),
-                    "-y",
-                    str(temporary),
-                ],
-                check=True,
-            )
+            for backoff_ms in (0, 50, 150, 500):
+                probe_seek = max(0.0, seek - backoff_ms)
+                subprocess.run(
+                    [
+                        ffmpeg_binary(),
+                        "-v",
+                        "error",
+                        "-nostdin",
+                        "-ss",
+                        str(probe_seek / 1000),
+                        "-i",
+                        source_path,
+                        "-frames:v",
+                        "1",
+                        "-vf",
+                        vf,
+                        "-strict",
+                        "unofficial",
+                        "-y",
+                        str(temporary),
+                    ],
+                    check=True,
+                )
+                if temporary.exists() and temporary.stat().st_size > 0:
+                    return
+                if seek == 0:
+                    break
 
     with FRAME_CACHE.raw_frame(canonical, path, extract, caller_root, prefix):
         if suppress_overlays:
@@ -1734,9 +1744,13 @@ def export(plans, speech):
             prev_end_frame = end_frame
         return cleaned
 
-    facts = coincident_fact_markers(facts)
-    topics = _non_overlapping_markers(topics)
+    facts = _non_overlapping_markers(coincident_fact_markers(facts))
+    cuts = _non_overlapping_markers(cuts)
     voices = _non_overlapping_markers(voices)
+    narrations = _non_overlapping_markers(narrations)
+    topics = _non_overlapping_markers(topics)
+    inserts = _non_overlapping_markers(inserts)
+    scenes = _non_overlapping_markers(scenes)
     path = review_media.review(
         ROOT,
         load(ROOT / "source.json"),

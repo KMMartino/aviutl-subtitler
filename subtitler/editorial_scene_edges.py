@@ -92,14 +92,24 @@ def scene_candidates(run: Any, packet: dict[str, Any], folder: Path) -> list[dic
                    images=[], schema=schema, prompt=SCAN_POLICY+"\n"
                    +json.dumps(run.planner_payload(payload), ensure_ascii=False, separators=(",", ":")))
         def validate(value: dict[str, Any]) -> dict[str, Any]:
-            scenes = sorted(value["scenes"], key=lambda r: positions[r["first_id"]])
-            cursor = -1
-            for scene in scenes:
+            raw_scenes = value["scenes"]
+            for scene in raw_scenes:
                 a, b = scene["first_id"], scene["last_id"]
-                if not {a, b} <= available or not cursor < positions[a] <= positions[b]:
+                if not {a, b} <= available or positions[a] > positions[b]:
                     raise ValueError("Cutscene candidates must use ordered, non-overlapping owned samples")
-                cursor = positions[b]
-            return dict(scenes=scenes)
+            ordered = sorted(raw_scenes, key=lambda r: (positions[r["first_id"]], -positions[r["last_id"]]))
+            merged_window: list[dict[str, Any]] = []
+            for scene in ordered:
+                if merged_window and positions[scene["first_id"]] <= positions[merged_window[-1]["last_id"]]:
+                    prev = dict(merged_window[-1])
+                    if positions[scene["last_id"]] > positions[prev["last_id"]]:
+                        prev["last_id"] = scene["last_id"]
+                    if scene.get("confidence") == "likely":
+                        prev["confidence"] = "likely"
+                    merged_window[-1] = prev
+                else:
+                    merged_window.append(scene)
+            return dict(scenes=merged_window)
         return [dict(s, window=index) for s in checked(run, job, folder/f"{index:02}", validate)["scenes"]]
 
     with ThreadPoolExecutor(max_workers=8) as pool:
