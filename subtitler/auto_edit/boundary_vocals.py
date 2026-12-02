@@ -44,7 +44,7 @@ def enrich(run, packet, plan, index, *, publish=True):
         already_recorded = response.exists()
         reserve = 0.0 if already_recorded else 0.03
         with lock:
-            if total + reserved + reserve > 2:
+            if total + reserved + reserve > collector.vocal_budget_cap(run.DURATION):
                 raise RuntimeError("PAUSE: canonical native audio experimental budget reached; evidence preserved")
             reserved += reserve
         actual = 0.0

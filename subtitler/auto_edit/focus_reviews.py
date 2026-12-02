@@ -127,6 +127,7 @@ def publish_focus(indices, label):
         [cuts, voices, narrations, facts, topics, inserts],
         show_labels=False,
     )
+    has_overlay = run.has_facecam()
     if transitions:
         text = path.read_text(encoding="cp932")
         ref = common.CROSSFADE.read_text(encoding="cp932")
@@ -136,7 +137,7 @@ def publish_focus(indices, label):
                 ref,
                 incoming_frame=frame_index,
                 duration_frames=count,
-                media_layers=4 if run.GAME != run.MIC else 2,
+                media_layers=4 if has_overlay else 2,
             )
         run.write_exo(path, text)
     return dict(
@@ -145,5 +146,5 @@ def publish_focus(indices, label):
         output_seconds=cursor,
         cuts=[dict(number=i + 1, time_sec=m.start_time) for i, m in enumerate(cuts)],
         narrations=[dict(start_sec=m.start_time, end_sec=m.end_time, purpose=m.text) for m in narrations],
-        integrity=verify(path, paired=run.GAME != run.MIC),
+        integrity=verify(path, paired=has_overlay),
     )

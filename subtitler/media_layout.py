@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -187,7 +188,7 @@ def _read_gray_frame(path: Path, seconds: float, width: int, height: int) -> byt
     try:
         completed = subprocess.run(
             [
-                "ffmpeg", "-v", "error", "-ss", f"{seconds:.3f}", "-i", str(path),
+                os.environ.get("FFMPEG_PATH") or "ffmpeg", "-v", "error", "-ss", f"{seconds:.3f}", "-i", str(path),
                 "-frames:v", "1", "-vf", f"scale={width}:{height}:flags=area,format=gray",
                 "-f", "rawvideo", "pipe:1",
             ],

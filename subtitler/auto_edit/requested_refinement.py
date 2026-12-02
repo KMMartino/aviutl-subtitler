@@ -53,7 +53,7 @@ def refine(run, packet, requests, folder):
                     "-t",
                     str((hi - lo) / 1000),
                     "-vf",
-                    "scale=160:90,format=gray",
+                    ",".join(filter(None, (run.game_crop_filter(), "scale=160:90,format=gray"))),
                     "-f",
                     "rawvideo",
                     "-",

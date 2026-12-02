@@ -38,7 +38,7 @@ def main():
                             "-t",
                             str((end - start) / 1000),
                             "-vf",
-                            "scale=160:90,format=gray",
+                            ",".join(filter(None, (run.game_crop_filter(), "scale=160:90,format=gray"))),
                             "-f",
                             "rawvideo",
                             "-",

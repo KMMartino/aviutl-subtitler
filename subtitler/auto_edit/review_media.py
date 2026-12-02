@@ -11,7 +11,7 @@ import soundfile as sf
 
 from subtitler.editorial_exo import _canvas_settings, _source_layout
 from subtitler.exo import generate_exo_file, time_to_frame, write_exo
-from subtitler.media_layout import cover_placement, top_right_overlay_placement
+from subtitler.media_layout import cover_placement, top_right_overlay_placement, wide_recording_placements
 from subtitler.models import ExoCompositeMediaClip, ExoMarker, ExoMediaSegment
 
 
@@ -80,30 +80,36 @@ def extract(s, role, a, b, destination, rate=16000):
 def review(workspace, s, name, sections, marker_rows=(), *, show_labels=True, mute_game=False, mute_mic=False):
     """Render (start_ms, end_ms, label) sections from one explicit source."""
     settings = _canvas_settings([s])
-    paired = s["media_mode"] == "paired"
+    vw, vh, aw, ah, wide_layout = _source_layout(s)
+    video_path = Path(s["visual_path"])
+    if wide_layout is not None:
+        primary, overlay = wide_recording_placements(wide_layout)
+        overlay_path = video_path
+    else:
+        primary = cover_placement(settings.width, settings.height, vw, vh)
+        overlay = top_right_overlay_placement(settings.width, settings.height, aw, ah)
+        overlay_path = Path(s["audio_path"]) if s["media_mode"] == "paired" else None
     clips, labels, mappings = [], [], []
     cursor = 1
     for a, b, label in sections:
-        vw, vh, aw, ah, _ = _source_layout(s)
-        p = cover_placement(settings.width, settings.height, vw, vh)
-        q = top_right_overlay_placement(settings.width, settings.height, aw, ah)
         first, after = time_to_frame(a / 1000, 60), time_to_frame(b / 1000, 60)
         count = after - first
         clips.append(
             ExoCompositeMediaClip(
-                video_path=Path(s["visual_path"]),
-                audio_path=Path(s["visual_path"]),
-                overlay_video_path=Path(s["audio_path"]) if paired else None,
-                overlay_audio_path=Path(s["audio_path"]) if paired else None,
+                video_path=video_path,
+                audio_path=video_path,
+                overlay_video_path=overlay_path,
+                overlay_audio_path=overlay_path,
+                overlay_audio_volume=0.0 if wide_layout is not None else 100.0,
                 segment=ExoMediaSegment(cursor, cursor + count - 1, first, len(clips) + 1),
-                video_crop=p.crop,
-                video_scale_percent=p.scale_percent,
-                video_x=p.x,
-                video_y=p.y,
-                overlay_crop=q.crop,
-                overlay_scale_percent=q.scale_percent,
-                overlay_x=q.x,
-                overlay_y=q.y,
+                video_crop=primary.crop,
+                video_scale_percent=primary.scale_percent,
+                video_x=primary.x,
+                video_y=primary.y,
+                overlay_crop=overlay.crop,
+                overlay_scale_percent=overlay.scale_percent,
+                overlay_x=overlay.x,
+                overlay_y=overlay.y,
             )
         )
         if show_labels:

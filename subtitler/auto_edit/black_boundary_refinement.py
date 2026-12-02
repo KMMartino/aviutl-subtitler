@@ -31,7 +31,7 @@ def _decode_central_metrics(run, first, count, rate):
                 "-frames:v",
                 str(count),
                 "-vf",
-                "crop=iw*0.6:ih*0.6:iw*0.2:ih*0.2,scale=160:90",
+                ",".join(filter(None, (run.game_crop_filter(), "crop=iw*0.6:ih*0.6:iw*0.2:ih*0.2,scale=160:90"))),
                 "-pix_fmt",
                 "rgb24",
                 "-f",

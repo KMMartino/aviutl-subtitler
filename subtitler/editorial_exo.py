@@ -884,12 +884,12 @@ def _source_layout(
     height = _positive_integer(probe.get("visual_height") or source.get("height"))
     audio_width = _positive_integer(probe.get("audio_width") or source.get("audio_width"))
     audio_height = _positive_integer(probe.get("audio_height") or source.get("audio_height"))
-    wide_layout = _wide_layout_from_dict(probe.get("wide_layout"))
+    wide_layout = _wide_layout_from_dict(source.get("wide_layout", probe.get("wide_layout")))
     if width <= 0 or height <= 0:
         try:
             geometry = probe_video_geometry(Path(source["visual_path"]))
             width, height = geometry.width, geometry.height
-            if source.get("media_mode") == "single" and wide_layout is None:
+            if source.get("media_mode") == "single" and wide_layout is None and "wide_layout" not in source:
                 wide_layout = analyze_wide_recording(Path(source["visual_path"]), geometry)
         except SubtitlerError:
             width, height = DESIGN_WIDTH, DESIGN_HEIGHT

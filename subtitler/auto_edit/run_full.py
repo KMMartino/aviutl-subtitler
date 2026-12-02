@@ -20,6 +20,7 @@ from subtitler.backends.existing_pipeline import ExistingPipelineBackend
 from subtitler.codex_inspection import CodexInspectionProvider
 from subtitler.model_request_budget import bind_transcription_budget
 from subtitler.media_identity import fingerprint_source as fingerprint_source
+from subtitler.media_layout import WideRecordingLayout
 from subtitler.transcript_voice_recovery import transcribed_voice_activities, RECOVERY_VERSION
 from subtitler.planner_speech_evidence import (
     planner_speech_evidence,
@@ -795,13 +796,18 @@ PLAN_SCHEMA = {
 }
 
 
+WIDE_LAYOUT: WideRecordingLayout | None = None
+
+
 def bind(root, config, state):
     global ROOT, REPO, CONFIG, STATE, GAME, MIC, DURATION, SID, START, MIC_AUDIO_TRACK, GAME_AUDIO_TRACK
-    global BUDGET, IO, WRITE, FRAME_CACHE, INVOCATION_ID
+    global BUDGET, IO, WRITE, FRAME_CACHE, INVOCATION_ID, WIDE_LAYOUT
     from subtitler.config import project_root
 
     ROOT, REPO, CONFIG, STATE = root, project_root(), config, state
     GAME, MIC = Path(config["game"]), Path(config["facecam"])
+    layout = config.get("wide_layout")
+    WIDE_LAYOUT = WideRecordingLayout(**layout) if layout is not None else None
     MIC_AUDIO_TRACK = int(config.get("mic_audio_track", 0))
     GAME_AUDIO_TRACK = int(config.get("game_audio_track", 0))
     DURATION, SID = config["duration_ms"], config["source_id"]
@@ -996,12 +1002,29 @@ RAW_FRAME_RECIPE_VERSION = 1
 RAW_FRAME_RATE = 60
 
 
+def game_crop_filter() -> str:
+    layout = WIDE_LAYOUT
+    return f"crop={layout.gameplay_width}:{layout.source_height}:0:0" if layout else ""
+
+
+def face_crop_filter() -> str:
+    layout = WIDE_LAYOUT
+    if layout is None:
+        return ""
+    return f"crop={layout.source_width - layout.facecam_left}:{layout.facecam_bottom}:{layout.facecam_left}:0"
+
+
+def has_facecam() -> bool:
+    return GAME != MIC or WIDE_LAYOUT is not None
+
+
 def frame(t, role="game", prefix="frames", *, suppress_overlays=True, output_root=None):
     from subtitler.editorial_frame_schedule import source_frame_seek_ms
 
     caller_root = Path(output_root or ROOT).resolve()
     path = caller_root / prefix / role / f"{t:09}.jpg"
     track = "game" if role == "game" else "mic"
+    crop = game_crop_filter() if role == "game" else face_crop_filter()
     seek = source_frame_seek_ms(t, DURATION, RAW_FRAME_RATE)
     key = dict(
         digest=STATE[f"{track}_fingerprint"]["digest"],
@@ -1012,6 +1035,8 @@ def frame(t, role="game", prefix="frames", *, suppress_overlays=True, output_roo
         rate=RAW_FRAME_RATE,
         recipe=RAW_FRAME_RECIPE_VERSION,
     )
+    if crop:
+        key["crop"] = crop
     digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
     canonical = ROOT / "raw-frame-cache" / digest[:2] / f"{digest}.jpg"
 
@@ -1030,7 +1055,7 @@ def frame(t, role="game", prefix="frames", *, suppress_overlays=True, output_roo
                     "-frames:v",
                     "1",
                     "-vf",
-                    "scale=960:-2",
+                    ",".join(filter(None, (crop, "scale=960:-2"))),
                     "-y",
                     str(temporary),
                 ],
@@ -1365,10 +1390,12 @@ def make_packet(a, b, frames, observations, speech, shared):
     region_path = ROOT / "features/subtitle-crop-region.json"
     region = load(region_path).get("region") if region_path.exists() else None
     if region and STATE["game_fingerprint"]["digest"] == features["game_digest"] and features["source_id"] == SID:
+        layout = WIDE_LAYOUT
+        bounds = (0, 0, layout.gameplay_width, layout.source_height) if layout else None
 
         def read_crops(first, last):
             with IO:
-                return read_native_dialogue_crop(GAME, region, first, last, RAW_FRAME_RATE)
+                return read_native_dialogue_crop(GAME, region, first, last, RAW_FRAME_RATE, frame_bounds=bounds)
 
         choice_times = {r["source_ms"] for r in packet["boundaries"]}
         choice_times.update(
@@ -1718,15 +1745,16 @@ def export(plans, speech):
         [cuts, voices, narrations, facts, topics, inserts, scenes],
         show_labels=False,
     )
+    has_overlay = has_facecam()
     if transitions:
         text = path.read_text(encoding="cp932")
         ref = review_media.CROSSFADE.read_text(encoding="cp932")
         for frame_index, count in transitions:
             text = add_scene_change(
-                text, ref, incoming_frame=frame_index, duration_frames=count, media_layers=4 if GAME != MIC else 2
+                text, ref, incoming_frame=frame_index, duration_frames=count, media_layers=4 if has_overlay else 2
             )
         write_exo(path, text)
-    integrity = verify(path, paired=GAME != MIC)
+    integrity = verify(path, paired=has_overlay)
     summary = dict(
         artifact=str(path),
         integrity=integrity,

@@ -59,6 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--checkpoint", required=True)
     start.add_argument("--source", action="append", default=[])
     start.add_argument("--source-spec", action="append", default=[])
+    start.add_argument("--layout", choices=("auto", "standard", "wide"), default="auto",
+                       help="Single-file Auto-Edit video layout")
     start.add_argument("--title")
     start.add_argument("--objective", default="Silence markers")
     start.add_argument("--target-min-sec", type=float, default=60)

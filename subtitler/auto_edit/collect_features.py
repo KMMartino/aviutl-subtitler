@@ -144,6 +144,10 @@ class NoRedirect(HTTPRedirectHandler):
         raise RuntimeError("Credential redirect rejected")
 
 
+def vocal_budget_cap(duration_ms: int) -> float:
+    return max(2.0, duration_ms / 1_800_000 * 2.0)
+
+
 def vocals(speech, probe_scope=None, *, legacy_probe_alias=True):
     key = os.environ["DASHSCOPE_API_KEY"]
     base = native_audio_endpoint()
@@ -284,7 +288,7 @@ def vocals(speech, probe_scope=None, *, legacy_probe_alias=True):
                         raise
 
             with cost_lock:
-                if total + reserved + 0.06 > 2.0:
+                if total + reserved + 0.06 > vocal_budget_cap(run.DURATION):
                     raise RuntimeError("PAUSE: native audio experimental budget reached")
                 reserved += 0.06
             try:
@@ -416,7 +420,7 @@ def transitions(combined):
                         "-t",
                         str((b - a) / 1000),
                         "-vf",
-                        "scale=160:90,format=gray",
+                        ",".join(filter(None, (run.game_crop_filter(), "scale=160:90,format=gray"))),
                         "-f",
                         "rawvideo",
                         "-",

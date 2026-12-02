@@ -33,6 +33,7 @@ from subtitler.editorial_test_pipeline import STAGES, completed_prefix, execute_
 from subtitler.errors import SubtitlerError
 from subtitler.ktm import convert_exo_file_to_ktm
 from subtitler.media_identity import fingerprint_source
+from subtitler.media_layout import GAMEPLAY_ASPECT, VideoGeometry, WideRecordingLayout, analyze_wide_recording
 
 from .preflight import (
     auto_edit_environment,
@@ -46,6 +47,8 @@ from .verify_review import verify
 # This runner has its own artifacts and uses Qwen ASR and subscription-only visual decisions.
 # Bump the earliest changed boundary here for future auto-edit-only changes.
 AUTO_EDIT_VERSIONS = dict(EDITORIAL_STAGE_VERSIONS, source_probe=EDITORIAL_STAGE_VERSIONS["source_probe"] + 1)
+# Wide sources bind a new source-probe contract. Existing workspaces retain their evidence.
+WIDE_AUTO_EDIT_VERSIONS = dict(AUTO_EDIT_VERSIONS, source_probe=AUTO_EDIT_VERSIONS["source_probe"] + 1)
 FORMAT_VERSION = 1
 ALIGNMENT_MODEL = "MahmoudAshraf/mms-300m-1130-forced-aligner"
 STAGE_BOUNDARIES = dict(
@@ -103,6 +106,10 @@ def _canonical_state(project: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
+def _stage_versions(source: dict[str, Any]) -> dict[str, int]:
+    return WIDE_AUTO_EDIT_VERSIONS if source.get("wide_layout") else AUTO_EDIT_VERSIONS
+
+
 def _view(project: dict[str, Any]) -> dict[str, Any]:
     meta = _metadata(project)
     canonical = _canonical_state(project)
@@ -117,7 +124,7 @@ def _view(project: dict[str, Any]) -> dict[str, Any]:
         "status": status,
         "stages": {name: stages.get(name, {}).get("status", "pending") for name in STAGES},
         "outputs": canonical.get("outputs", {}),
-        "compatible": not canonical or canonical.get("versions") == AUTO_EDIT_VERSIONS,
+        "compatible": not canonical or canonical.get("versions") == _stage_versions(project["sources"][0]),
     }
 
 
@@ -171,8 +178,8 @@ def inspect_checkpoint(project: dict[str, Any], specs: list[dict[str, object]] |
         available_restart_from=["compatible"] if view["compatible"] else [],
         recommended_restart_from="compatible",
         required_restart_from=None,
-        artifact_versions=_canonical_state(project).get("versions", AUTO_EDIT_VERSIONS),
-        current_versions=AUTO_EDIT_VERSIONS,
+        artifact_versions=_canonical_state(project).get("versions", _stage_versions(source)),
+        current_versions=_stage_versions(source),
         auto_edit=view,
     )
     return response
@@ -184,7 +191,7 @@ def checkpoint_status(project: dict[str, Any]) -> dict[str, Any]:
     return dict(
         project_id=project["project_id"],
         status=view["status"],
-        pipeline_versions=AUTO_EDIT_VERSIONS,
+        pipeline_versions=_stage_versions(source),
         sources=[
             dict(
                 source_id=source["source_id"],
@@ -276,6 +283,7 @@ def launch(args: argparse.Namespace) -> int:
         checkpoint=str(checkpoint),
         workspace=str(workspace),
         source=selection,
+        layout=getattr(args, "layout", "auto"),
         title=args.title,
         output=str(output),
         env_file=str(env_path) if env_path else None,
@@ -379,13 +387,26 @@ def _check_empty_workspace(root: Path, checkpoint: Path) -> None:
         raise SubtitlerError(f"Choose an empty workspace for a new auto-edit project: {root}")
 
 
-def _new_project(spec: dict[str, Any], title: str) -> dict[str, Any]:
+def _new_project(spec: dict[str, Any], title: str, *, layout: str = "auto") -> dict[str, Any]:
     game, mic = Path(spec["visualPath"]).resolve(), Path(spec["audioPath"]).resolve()
     paired = spec["mode"] == "paired"
     if paired != (game != mic):
         raise SubtitlerError("Select distinct files for paired mode and one file for single mode.")
     gp = _probe(game)
     mp = _probe(mic) if paired else gp
+    wide_layout = None
+    if not paired and layout != "standard":
+        geometry = VideoGeometry(gp["width"], gp["height"], 60, gp["duration_ms"] / 1000)
+        wide_layout = analyze_wide_recording(game, geometry)
+        gameplay_width = round(geometry.height * GAMEPLAY_ASPECT)
+        if wide_layout is None and layout == "wide" and geometry.width > gameplay_width:
+            wide_layout = WideRecordingLayout(
+                source_width=geometry.width,
+                source_height=geometry.height,
+                gameplay_width=gameplay_width,
+                facecam_left=gameplay_width,
+                facecam_bottom=geometry.height // 2,
+            )
     duration = min(gp["duration_ms"], mp["duration_ms"])
     if abs(gp["duration_ms"] - mp["duration_ms"]) > 1000:
         raise SubtitlerError("Paired auto-edit recordings differ in duration by more than one second.")
@@ -412,6 +433,7 @@ def _new_project(spec: dict[str, Any], title: str) -> dict[str, Any]:
         ),
     )
     single_multitrack = not paired and gp.get("audio_tracks", 1) >= 3
+    project["sources"][0]["wide_layout"] = wide_layout.to_dict() if wide_layout is not None else None
     project["sources"][0]["auto_edit_media"] = dict(
         visual_duration_ms=gp["duration_ms"],
         audio_duration_ms=mp["duration_ms"],
@@ -434,6 +456,7 @@ def _prepare(root: Path, source: dict[str, Any], title: str) -> tuple[dict[str, 
     config = dict(
         game=source["visual_path"],
         facecam=source["audio_path"],
+        wide_layout=source.get("wide_layout"),
         title=title,
         duration_ms=source["duration_ms"],
         source_id=source["source_id"],
@@ -458,9 +481,9 @@ def _prepare(root: Path, source: dict[str, Any], title: str) -> tuple[dict[str, 
     if media.get("mic_audio_track") or media.get("game_audio_track"):
         config["mic_audio_track"] = int(media.get("mic_audio_track", 0))
         config["game_audio_track"] = int(media.get("game_audio_track", 0))
-    if stored and stored != config:
+    if stored and {"wide_layout": None, **stored} != config:
         raise SubtitlerError("Workspace configuration differs from this auto-edit checkpoint.")
-    if not stored:
+    if stored != config:
         write_json_artifact(config_path, config)
     state_path = root / "run-state.json"
     state = (
@@ -489,7 +512,7 @@ def _prepare(root: Path, source: dict[str, Any], title: str) -> tuple[dict[str, 
         visual_height=source["height"],
         audio_width=source["audio_width"],
         audio_height=source["audio_height"],
-        wide_layout=None,
+        wide_layout=config["wide_layout"],
     )
     source["stages"]["source_probe"]["status"] = "complete"
     write_json_artifact(root / "source.json", source)
@@ -538,13 +561,14 @@ def _run_pipeline(root: Path, project: dict[str, Any], output: Path) -> dict[str
     from . import canonical_stages, iterate, run_full, semantic_handoffs, shared_context_recovery
 
     source = project["sources"][0]
+    versions = _stage_versions(source)
     config, run_state = _prepare(root, source, project["title_or_game"])
     run_full.bind(root, config, run_state)
     canonical_stages.bind(run_full, iterate)
     previous = _canonical_state(project)
     state_path = root / "canonical-state.json"
     if previous:
-        if previous["versions"] != AUTO_EDIT_VERSIONS:
+        if previous["versions"] != versions:
             raise SubtitlerError("Stored auto-edit stage versions changed. Start with a fresh workspace.")
         if (root / "shared-context-recovery/pending.json").exists():
             shared_context_recovery.finish_publication(root)
@@ -553,13 +577,13 @@ def _run_pipeline(root: Path, project: dict[str, Any], output: Path) -> dict[str
     if "semantic_handoffs" in completed and "global_integrity" not in completed:
         if semantic_handoffs.reconcile_fixed_entries(run_full, iterate, completed["semantic_handoffs"]["result"]):
             completed = {name: completed[name] for name in STAGES[: STAGES.index("semantic_handoffs")]}
-    paired = source["media_mode"] == "paired"
+    has_overlay = source["media_mode"] == "paired" or bool(source.get("wide_layout"))
     if "export" in completed:
         receipt = completed["export"]["result"]
         try:
             for item in [receipt["whole"], *receipt["focused"]]:
                 if item.get("artifact"):
-                    record = verify(Path(item["artifact"]), paired=paired)
+                    record = verify(Path(item["artifact"]), paired=has_overlay)
                     if record["sha256"] != item["integrity"]["sha256"]:
                         raise ValueError("Export checksum changed")
         except (OSError, ValueError):
@@ -567,7 +591,7 @@ def _run_pipeline(root: Path, project: dict[str, Any], output: Path) -> dict[str
     state = dict(
         status="running",
         source_id=source["source_id"],
-        versions=AUTO_EDIT_VERSIONS,
+        versions=versions,
         stages=completed.copy(),
         artifact_bindings=previous.get("artifact_bindings", {}),
     )
@@ -594,7 +618,7 @@ def _run_pipeline(root: Path, project: dict[str, Any], output: Path) -> dict[str
             observe,
             {name: record["result"] for name, record in completed.items()},
         )
-        outputs = _publish(root, results["export"], output, paired=paired)
+        outputs = _publish(root, results["export"], output, paired=has_overlay)
     except KeyboardInterrupt:
         state["status"] = "interrupted"
         write_json_artifact(state_path, state)
@@ -658,7 +682,7 @@ def _worker(options: dict[str, Any]) -> None:
         else:
             if not selection or not options["title"]:
                 raise SubtitlerError("A new auto-edit checkpoint requires a source and title.")
-            project = _new_project(selection, options["title"])
+            project = _new_project(selection, options["title"], layout=options.get("layout", "auto"))
             _check_empty_workspace(root, checkpoint)
         source = project["sources"][0]
         if output in {checkpoint, Path(source["visual_path"]), Path(source["audio_path"])}:

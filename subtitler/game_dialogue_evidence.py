@@ -133,6 +133,7 @@ def refine_dialogue_display_edges(
 
 def read_native_dialogue_crop(
     source: Path, region: Sequence[float], first: int, last: int, rate: int,
+    *, frame_bounds: tuple[int, int, int, int] | None = None,
 ) -> list[Any]:
     """Decode one inclusive native-frame bracket and verify its source PTS."""
     from PIL import Image
@@ -144,6 +145,11 @@ def read_native_dialogue_crop(
         return []
     count = last - first + 1
     crop = f'crop=iw*{right-left}:ih*{bottom-top}:iw*{left}:ih*{top}:exact=1'
+    if frame_bounds is not None:
+        x, y, width, height = frame_bounds
+        if min(x, y) < 0 or min(width, height) <= 0:
+            return []
+        crop = f'crop={width}:{height}:{x}:{y}:exact=1,{crop}'
     result = subprocess.run(
         ['ffmpeg', '-hide_banner', '-loglevel', 'info', '-nostdin', '-copyts',
          '-ss', f'{max(0, first / rate - .002):.9f}', '-i', str(source), '-map', '0:v:0', '-an',

@@ -150,6 +150,9 @@ def collect(collector, combined):
             crop_region=region,
             native_crop_version=NATIVE_CROP_VERSION,
         )
+        crop = run.game_crop_filter()
+        if crop:
+            binding["gameplay_crop"] = crop
         version = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()[:16]
         target = run.ROOT / "terminology-native" / version / kind / f"{frame['source_ms']:09}.jpg"
         if not target.exists():
@@ -168,6 +171,7 @@ def collect(collector, combined):
                         str(run.GAME),
                         "-frames:v",
                         "1",
+                        *(["-vf", crop] if crop else []),
                         "-q:v",
                         "2",
                         "-y",

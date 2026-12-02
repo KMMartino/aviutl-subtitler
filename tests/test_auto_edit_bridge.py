@@ -81,6 +81,8 @@ class AutoEditBridgeTests(unittest.TestCase):
                     "Game title",
                     "--output",
                     str(self.output),
+                    "--layout",
+                    "standard",
                 ]
             )
         self.assertEqual(result, 0)
@@ -88,6 +90,7 @@ class AutoEditBridgeTests(unittest.TestCase):
         self.assertIn("subtitler.auto_edit.bridge", command)
         binding = json.loads(command[-1])
         self.assertEqual(binding["source"], self.spec)
+        self.assertEqual(binding["layout"], "standard")
         self.assertEqual(Path(binding["workspace"]), self.workspace)
         self.assertNotIn("OPENAI_API_KEY", worker.call_args.kwargs["env"])
         self.assertEqual(worker.call_args.kwargs["env"]["CODEX_SUBUTL_HOME"], results["codex_home"])

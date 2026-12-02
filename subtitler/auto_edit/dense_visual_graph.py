@@ -31,7 +31,7 @@ def _digest(value: Any) -> str:
 
 def _binding(run: Any) -> dict[str, Any]:
     overlay_plan = run.ROOT / "recording-overlays/plan.json"
-    return {
+    binding = {
         "contract": CONTRACT,
         "source_id": run.SID,
         "source_digest": run.STATE["game_fingerprint"]["digest"],
@@ -40,6 +40,9 @@ def _binding(run: Any) -> dict[str, Any]:
         if overlay_plan.exists()
         else None,
     }
+    if crop := run.game_crop_filter():
+        binding["gameplay_crop"] = crop
+    return binding
 
 
 def dense_candidates(run: Any) -> list[dict[str, Any]]:
@@ -83,7 +86,7 @@ def dense_candidates(run: Any) -> list[dict[str, Any]]:
         "0:v:0",
         "-an",
         "-vf",
-        "select=not(mod(n\\,60)),scale=960:-2",
+        ",".join(filter(None, (run.game_crop_filter(), "select=not(mod(n\\,60)),scale=960:-2"))),
         "-fps_mode",
         "passthrough",
         "-frames:v",
