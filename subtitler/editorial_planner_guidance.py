@@ -29,6 +29,11 @@ Evidence IDs retain their supplied types. In unit_ledger:
 Factual narration anchors must be affirmative observed visual facts. Keep/remove sections have no
 narration purpose or facts; narrate has one concise purpose and factual references (reference footage
 length is not final narration length).
+Select a continuous source range for each narrated beat. Include useful lead-in before its first
+illustration and usable tail after its last illustration so the editor can trim against the recorded
+narration. Keep intervening footage within the narrated beat, including between separated visual
+highlights. Use facts to identify the strongest material inside the range. Omit unrelated footage
+outside the narrated beat at the normal legal boundaries.
 
 Every keep after remove needs an entry_context_audit establishing an independently understandable
 entry or retained antecedents before dependent words. Choose one honest provisional entry purpose:

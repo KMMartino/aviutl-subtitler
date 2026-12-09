@@ -18,6 +18,8 @@ from .frame_cache import FrameCacheLocks
 CUE_ALGORITHM_VERSION = 2
 _CUE_CACHE_LOCKS = FrameCacheLocks()
 SCENE_CATEGORIES = ("cinematic", "combat_flourish", "modal_ui_pickup", "transport", "npc_dialogue", "gameplay")
+EDGE_LOOKBACK_MS = 4500
+EDGE_LOOKAHEAD_MS = 5000
 _MODAL_OR_LOADING = re.compile(
     r"\b(?:modal|(?:equipment|item pickup) tutorial|loading screen)\b"
     r"|モーダル|ロード画面|ローディング画面|装備(?:品)?(?:の)?チュートリアル",
@@ -45,6 +47,10 @@ Use a sharp-change cue when the ordered evidence identifies it as the entrance.
 Internal cuts, normal pans and brief attack motion are insufficient boundary evidence.
 For the exit, locate the return to gameplay or handoff to loading using the visible evidence.
 A gradual exit can use a sampled edge when the camera settles back into playable framing.
+Dialogue choices within the directed presentation do not establish a return to gameplay.
+If the entrance is visible and the final evidence still shows the cinematic, classify
+it as cinematic, keep the verified entrance ID and use unverified for the exit.
+If the window begins inside the cinematic, use unverified for the entrance as well.
 Set is_cutscene true only for a cinematic with both edges verified. Use unverified for any
 edge without support. Explain the category and edge evidence briefly in Japanese. Cite only
 the supplied sample or measured cue IDs in edges."""
@@ -244,18 +250,22 @@ def cached_measured_cues(run: Any, lo: int, hi: int, rate: int, prefix: str) -> 
 
 def confirm_cutscenes(run: Any, packet: dict[str, Any], proposals: list[dict[str, Any]],
                       folder: Path) -> list[dict[str, Any]]:
-    proposed = [r for r in proposals if r["kind"] == "cutscene"]
+    proposed = sorted((r for r in proposals if r["kind"] == "cutscene"),
+                      key=lambda r: (r["start_ms"], r["end_ms"]))
+    times = {f["id"]: f["source_ms"] for f in packet.get("frames", []) if f["id"].startswith("game-")}
+    observations = [r for r in packet.get("connected_episode_observations", []) if r["frame_id"] in times]
+    loading = sorted(times[r["frame_id"]] for r in observations if r.get("transition_state") == "loading")
+    interruptions = sorted([*loading, *(times[r["frame_id"]] for r in observations
+                                       if r.get("activity") in ("gameplay", "combat", "traversal"))])
 
-    def inspect(row: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    def inspect(row: dict[str, Any]) -> dict[str, Any]:
         groups = {}
         cues = {}
         for name, ms in (("entrance", row["start_ms"]), ("exit", row["end_ms"])):
-            lo = max(0, int(ms)//500*500 - 4500)
-            hi = min(run.DURATION, int(ms)//500*500 + 5001)
+            lo = max(0, int(ms)//500*500 - EDGE_LOOKBACK_MS)
+            hi = min(run.DURATION, int(ms)//500*500 + EDGE_LOOKAHEAD_MS + 1)
             groups[name] = [run.frame(t, prefix="scene-owner-edges") for t in range(lo, hi, 500)]
             cues[name] = cached_measured_cues(run, lo, hi, packet.get("export_rate", 60), name)
-        if not all(groups.values()):
-            return None, None
         frames = [f for group in groups.values() for f in group]
         candidates = {key: {**{f["id"]: f["source_ms"] for f in group},
                              **{c["id"]: c.get("first_lit_ms", c["ms"])
@@ -269,29 +279,97 @@ def confirm_cutscenes(run: Any, packet: dict[str, Any], proposals: list[dict[str
         evidence = dict(proposal=row, cues=cues,
                         frames={key: [dict(id=f["id"], ms=f["source_ms"]) for f in group]
                                 for key, group in groups.items()})
+        policy = EDGE_POLICY
+        if "fragment_ids" in row:
+            policy += ("\nThe proposal joins consecutive cinematic fragments. Judge the outer entrance and "
+                       "return to gameplay or loading. The interior shot changes are not outer boundaries.")
         job = dict(operation="confirm-scene-"+row["id"], model="gpt-6-luna",
                    reasoning_effort="high", schema=schema, images=[f["path"] for f in frames],
-                   prompt=EDGE_POLICY+"\n"+json.dumps(evidence, ensure_ascii=False))
+                   prompt=policy+"\n"+json.dumps(evidence, ensure_ascii=False))
         value = run.inspect(job, folder/row["id"])
-        diagnostic = dict(proposal=row, visual_confirmation=value)
-        if not is_cinematic_confirmation(value):
-            return None, diagnostic
-        a = candidates["entrance"].get(value["edges"]["entrance_id"])
-        b = candidates["exit"].get(value["edges"]["exit_id"])
-        if a is None or b is None or not 0 <= a < b <= run.DURATION:
-            return None, diagnostic
-        return dict(row, start_ms=a, end_ms=b, visual_confirmation=value), diagnostic
+        selected = {name: candidates[name].get(value["edges"][f"{name}_id"]) for name in groups}
+        # Cue IDs are local to a window. Compare source timestamps, including the
+        # measured center of a black interval even when its entrance uses first-lit timing.
+        cue_times = {name: next((cue["ms"] for cue in cues[name]
+                                if cue["id"] == value["edges"][f"{name}_id"]), selected[name])
+                     for name in groups}
+        return dict(proposal=row, visual_confirmation=value, selected=selected, cue_times=cue_times,
+                    inspected_through_ms=groups["exit"][-1]["source_ms"])
+
+    def cinematic(decision: dict[str, Any]) -> bool:
+        return decision["visual_confirmation"]["category"] == "cinematic"
+
+    def continuous(left: dict[str, Any], right: dict[str, Any]) -> bool:
+        if not (cinematic(left) and cinematic(right)):
+            return False
+        end, start = left["proposal"]["end_ms"], right["proposal"]["start_ms"]
+        if any(end <= ms < start for ms in loading):
+            return False
+        exit_cue, entrance_cue = left["cue_times"]["exit"], right["cue_times"]["entrance"]
+        if exit_cue is not None and exit_cue == entrance_cue:
+            return exit_cue not in loading
+        return (left["visual_confirmation"]["edges"]["exit_id"] == "unverified"
+                and start <= left["inspected_through_ms"]
+                and not any(end <= ms < start for ms in interruptions))
+
+    def protected_span(decision: dict[str, Any]) -> dict[str, Any] | None:
+        value = decision["visual_confirmation"]
+        a, b = (decision["selected"][name] for name in ("entrance", "exit"))
+        if not cinematic(decision) or a is None:
+            return None
+        provisional = value["edges"]["exit_id"] == "unverified"
+        if provisional:
+            b = decision["inspected_through_ms"]
+            b = next((ms for ms in interruptions if decision["proposal"]["end_ms"] <= ms < b), b)
+        elif not is_cinematic_confirmation(value):
+            return None
+        if b is None or not 0 <= a < b <= run.DURATION:
+            return None
+        # Fixed ownership uses this boolean as a protection gate. Keep the model's
+        # both-edges classification in diagnostics and leave the exit ID unverified.
+        return dict(decision["proposal"], start_ms=a, end_ms=b,
+                    visual_confirmation=dict(value, is_cutscene=True,
+                                             exit_status="provisional" if provisional else "verified"))
 
     with ThreadPoolExecutor(max_workers=min(4, max(1, len(proposed)))) as pool:
         decisions = list(pool.map(inspect, proposed))
-    confirmed = [span for span, _ in decisions if span is not None]
+        groups: list[list[dict[str, Any]]] = []
+        for decision in decisions:
+            if groups and continuous(groups[-1][-1], decision):
+                groups[-1].append(decision)
+            else:
+                groups.append([decision])
+
+        def inspect_outer(group: list[dict[str, Any]]) -> dict[str, Any]:
+            fragments = [decision["proposal"] for decision in group]
+            first, last = fragments[0], fragments[-1]
+            ids = [r["id"] for r in fragments]
+            return inspect(dict(first, id=f"{ids[0]}-through-{ids[-1]}", last_id=last.get("last_id"),
+                                end_ms=last["end_ms"], fragment_ids=ids,
+                                purpose_ja=" / ".join(r["purpose_ja"] for r in fragments)))
+
+        chains = [group for group in groups if len(group) > 1]
+        outer = list(pool.map(inspect_outer, chains))
+
+    selected = []
+    reviews = iter(outer)
+    for group in groups:
+        merged = protected_span(next(reviews)) if len(group) > 1 else None
+        if merged is not None:
+            selected.append(merged)
+        else:
+            selected.extend(span for decision in group if (span := protected_span(decision)) is not None)
     # A pair of candidates with overlapping confirmed endpoints is still ambiguous.
-    confirmed = [a for a in confirmed if not any(
-        a is not b and a["start_ms"] < b["end_ms"] and b["start_ms"] < a["end_ms"] for b in confirmed)]
-    result = sorted([*confirmed, *(r for r in proposals if r["kind"] != "cutscene")],
+    verified = [s for s in selected if s["visual_confirmation"]["exit_status"] == "verified"]
+    ambiguous = {a["id"] for a in verified if any(
+        a is not b and a["start_ms"] < b["end_ms"] and b["start_ms"] < a["end_ms"] for b in verified)}
+    # Overlapping provisional protection remains locked and is co-owned by
+    # prepare_fixed_spans, just like cutscenes sharing a protected voice envelope.
+    result = sorted([*(r for r in selected if r["id"] not in ambiguous),
+                     *(r for r in proposals if r["kind"] != "cutscene")],
                     key=lambda r: (r["start_ms"], r["end_ms"]))
     run.save(folder/"validated.json", dict(source_id=run.SID, spans=result,
-                                          classifications=[row for _, row in decisions if row is not None]))
+                                          classifications=[*decisions, *outer]))
     return result
 
 

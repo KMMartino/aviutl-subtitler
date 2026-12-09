@@ -72,11 +72,23 @@ def project_export(owners: list[Owner], *, rate: int = 60) -> tuple[list[ExportC
     from .narration_consolidation_markers import consolidation_reference_rows
 
     selected: list[tuple[int, Json, Json, Json | None]] = []
+    source_sections = [row for _, plan, _ in owners for row in plan['sections']]
     for i, plan, packet in owners:
         audits = {a['start_id']: a for a in plan.get('entry_context_audits', [])}
         selected.extend((i, row, packet, audits.get(row.get('start_id'))) for row in plan['sections']
                         if row['treatment'] != 'remove')
     parents = [parent for _, _, packet in owners for parent in packet.get('narration_consolidations', [])]
+    for parent in parents:
+        start, end = parent['start_ms'], parent['end_ms']
+        cursor = start
+        for section in source_sections:
+            if section['end_ms'] <= start or section['start_ms'] >= end:
+                continue
+            if section['start_ms'] != cursor:
+                raise ValueError('Narration footage must have continuous planned source coverage')
+            cursor = section['end_ms']
+        if cursor != end:
+            raise ValueError('Narration footage must end at an owned source boundary')
     rows = continuous_keep_sections([dict(row, narration_owner=str(i)) for i, row, _, _ in selected])
     rows = consolidation_reference_rows(rows, parents)
     clips: list[ExportClip] = []

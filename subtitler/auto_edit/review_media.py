@@ -1,8 +1,10 @@
 """Source-bound operational fixtures and paired review export."""
 
+from dataclasses import replace
 from pathlib import Path
 import hashlib
 import json
+import math
 import re
 import subprocess
 from .preflight import ffmpeg_binary
@@ -26,6 +28,33 @@ def save(path, value):
 
 
 CROSSFADE = Path(__file__).with_name("assets") / "crossfade.exo"
+
+
+def nested_marker_layers(markers: list[ExoMarker], *, rate: int = 60) -> list[list[ExoMarker]]:
+    """Keep complete overlapping annotations on separate EXO layers."""
+    layers: list[list[ExoMarker]] = [[]]
+    layer_ends = [0]
+
+    def frame_time(frame: int) -> float:
+        # Prevent a grid-aligned boundary from flooring to the preceding frame.
+        seconds = frame / rate
+        return math.nextafter(seconds, math.inf) if time_to_frame(seconds, rate) <= frame else seconds
+
+    for marker in sorted(markers, key=lambda m: (m.start_time, m.end_time)):
+        if marker.end_time <= marker.start_time:
+            continue
+        start = math.floor(marker.start_time * rate + 1e-7)
+        end = max(start + 1, math.floor(marker.end_time * rate + 1e-7))
+        for i, layer_end in enumerate(layer_ends):
+            if layer_end <= start:
+                break
+        else:
+            i = len(layers)
+            layers.append([])
+            layer_ends.append(0)
+        layers[i].append(replace(marker, start_time=frame_time(start), end_time=frame_time(end)))
+        layer_ends[i] = end
+    return layers
 
 
 def extract(s, role, a, b, destination, rate=16000):
@@ -123,6 +152,10 @@ def review(workspace, s, name, sections, marker_rows=(), *, show_labels=True, mu
             }
         )
         cursor += count
+    # Keep the first lane of each annotation type in its established position.
+    annotation_layers = [nested_marker_layers(list(markers), rate=settings.rate) for markers in marker_rows]
+    base_layers = [layers[0] for layers in annotation_layers]
+    extra_layers = [lane for layers in annotation_layers for lane in layers[1:]]
     text = generate_exo_file(
         [],
         settings,
@@ -130,7 +163,7 @@ def review(workspace, s, name, sections, marker_rows=(), *, show_labels=True, mu
         insert_initial_empty=False,
         composite_media_clips=clips,
         segment_number_markers=[],
-        event_marker_layers=[labels, *marker_rows],
+        event_marker_layers=[labels, *base_layers, *extra_layers],
     )
     text = re.sub(r"(?m)^length=\d+$", f"length={cursor - 1}", text, count=1)
     if mute_game or mute_mic:

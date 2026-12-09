@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import MagicMock, Mock, patch
 
 from subtitler import editorial_scene_edges as edges
+from subtitler.editorial_encounter_ownership import fixed_partition, prepare_fixed_spans
 from subtitler.editorial_scene_edges import scene_candidates
 from subtitler.exo import time_to_frame
 
@@ -112,6 +113,108 @@ class SceneFallbackTests(unittest.TestCase):
                                  Path("fallback"))
         self.assertEqual([(s["first_id"], s["last_id"]) for s in spans],
                          [("game-frame-0", "game-frame-21000")])
+
+
+class SceneConfirmationTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.responses = {}
+        self.run = SimpleNamespace(
+            DURATION=3_200_000, SID="source", save=Mock(),
+            frame=lambda ms, **_: dict(id=f"frame-{ms}", source_ms=ms, path=str(ms)),
+            inspect=Mock(side_effect=lambda job, _: self.responses[job["operation"].removeprefix("confirm-scene-")]),
+        )
+        self.cues = self.enterContext(patch.object(edges, "cached_measured_cues", return_value=[]))
+
+    @staticmethod
+    def scene(identity, start, end):
+        return dict(id=identity, kind="cutscene", start_ms=start, end_ms=end, purpose_ja="会話シーン")
+
+    def response(self, identity, entrance, exit_, *, category="cinematic"):
+        self.responses[identity] = dict(
+            category=category, is_cutscene=category == "cinematic" and exit_ != "unverified",
+            edges=dict(entrance_id=entrance, exit_id=exit_), reason_ja="映像で確認",
+        )
+
+    def confirm(self, *proposals, packet=None):
+        return edges.confirm_cutscenes(self.run, packet or {}, list(proposals), self.root)
+
+    def test_shared_shot_change_and_unresolved_fragments_use_outer_edges(self):
+        # The two windows name the same measured source cue independently.
+        def measure(_run, lo, hi, _rate, key):
+            if lo <= 1_211_017 < hi:
+                return [dict(id=f"{key}-cue-00", kind="sharp_image_change", ms=1_211_017)]
+            return []
+
+        self.cues.side_effect = measure
+        self.response("scene-05", "frame-1172000", "exit-cue-00")
+        self.response("scene-06", "entrance-cue-00", "unverified")
+        self.response("scene-07", "unverified", "unverified")
+        self.response("scene-08", "unverified", "frame-1431500")
+        self.response("scene-05-through-scene-08", "frame-1172000", "frame-1431500")
+        scene, = self.confirm(
+            self.scene("scene-05", 1_172_500, 1_211_000),
+            self.scene("scene-06", 1_214_500, 1_232_000),
+            self.scene("scene-07", 1_232_000, 1_270_500),
+            self.scene("scene-08", 1_270_500, 1_431_500),
+        )
+        self.assertEqual((scene["start_ms"], scene["end_ms"]), (1_172_000, 1_431_500))
+        self.assertEqual(scene["fragment_ids"], ["scene-05", "scene-06", "scene-07", "scene-08"])
+        self.assertEqual(scene["visual_confirmation"]["exit_status"], "verified")
+        job = self.run.inspect.call_args.args[0]
+        self.assertIn("1172000", job["images"])
+        self.assertIn("1431500", job["images"])
+        self.assertNotIn("1234000", job["images"])
+        saved = self.run.save.call_args.args[1]
+        self.assertEqual(len(saved["classifications"]), 5)
+
+    def test_verified_return_to_gameplay_keeps_distinct_cinematics(self):
+        self.response("a", "frame-10000", "frame-19500")
+        self.response("b", "frame-20500", "frame-30000")
+        scenes = self.confirm(self.scene("a", 10_000, 20_000), self.scene("b", 20_000, 30_000))
+        self.assertEqual([(s["start_ms"], s["end_ms"]) for s in scenes], [(10_000, 19_500), (20_500, 30_000)])
+        self.assertEqual(self.run.inspect.call_count, 2)
+
+    def test_loading_sample_blocks_an_unresolved_merge(self):
+        self.response("a", "frame-10000", "unverified")
+        self.response("b", "frame-24500", "frame-30000")
+        packet = dict(
+            frames=[dict(id="game-frame-22000", source_ms=22_000)],
+            connected_episode_observations=[dict(frame_id="game-frame-22000", transition_state="loading")],
+        )
+        scenes = self.confirm(self.scene("a", 10_000, 20_000), self.scene("b", 24_500, 30_000), packet=packet)
+        self.assertEqual([s["id"] for s in scenes], ["a", "b"])
+        self.assertEqual(scenes[0]["end_ms"], 22_000)
+        self.assertEqual(self.run.inspect.call_count, 2)
+
+    def test_dialogue_choice_without_exit_locks_verified_entrance(self):
+        self.cues.side_effect = lambda _run, lo, hi, _rate, key: [
+            dict(id=f"{key}-cue-00", kind="sharp_image_change", ms=2_941_600)
+        ] if lo <= 2_941_600 < hi else []
+        self.response("scene-29", "entrance-cue-00", "unverified")
+        scene, = self.confirm(self.scene("scene-29", 2_940_000, 3_104_500))
+        self.assertEqual((scene["start_ms"], scene["end_ms"]), (2_941_600, 3_109_500))
+        self.assertEqual(scene["visual_confirmation"]["edges"]["exit_id"], "unverified")
+        self.assertEqual(scene["visual_confirmation"]["exit_status"], "provisional")
+        self.assertFalse(self.run.save.call_args.args[1]["classifications"][0]["visual_confirmation"]["is_cutscene"])
+        fixed = prepare_fixed_spans([scene], [], self.run.DURATION, [])
+        owners, gaps, _ = fixed_partition(fixed, [dict(id="cut-16", source_ms=2_957_500)], self.run.DURATION)
+        self.assertEqual(owners[0]["kind"], "cutscene")
+        self.assertEqual(owners[0]["start_ms"], 2_941_600)
+        self.assertFalse(any(point["id"] == "cut-16" for gap in gaps.values() for point in gap))
+
+    def test_unverified_entrance_and_noncinematic_do_not_lock_footage(self):
+        self.response("a", "unverified", "unverified")
+        self.response("b", "frame-25000", "unverified", category="npc_dialogue")
+        self.assertEqual(self.confirm(self.scene("a", 10_000, 20_000), self.scene("b", 25_000, 30_000)), [])
+
+    def test_failed_outer_review_preserves_original_protection(self):
+        self.response("a", "frame-10000", "unverified")
+        self.response("b", "frame-20000", "frame-30000")
+        self.response("a-through-b", "unverified", "unverified", category="gameplay")
+        scenes = self.confirm(self.scene("a", 10_000, 20_000), self.scene("b", 20_000, 30_000))
+        self.assertEqual([s["id"] for s in scenes], ["a", "b"])
+        self.assertEqual([s["visual_confirmation"]["exit_status"] for s in scenes], ["provisional", "verified"])
 
 
 class NativeSceneCueCacheTests(unittest.TestCase):

@@ -65,9 +65,11 @@ def build_outline_request(run: Any, sections: list[dict[str, Any]], speech: dict
               'worth telling the audience, with one or more supporting footage ranges and their supplied fact IDs. '
               'Combine related details; avoid reciting every stat or rationale. Preserve meaningful choices, effects '
               'and corrections without claiming outcomes absent from the facts. Keep each point concise. '
-              'Choose source ranges that actually show its supporting evidence, using frame times and section context. '
-              'Each range must contain a cited evidence frame. These are reference footage associations, not approved '
-              'edit boundaries or audio instructions. Points may reference multiple disjoint ranges or overlap where '
+              'The outer sequence is continuous source footage for the editor, including the lead-in and tail in its '
+              'narrated sections. Within it, choose recommended keeps that show the supporting action or visual result. '
+              'Use frame times and section context to bracket each usable select. Each range must contain a cited '
+              'evidence frame. Selects are recommendations within the continuous footage. They do not split the media '
+              'or prescribe audio. Points may reference multiple disjoint ranges or overlap where '
               'the same footage supports distinct points. Do not design returns, narration pauses, audio mixes or handoffs.\n')
     return dict(operation='all-narration-consolidation', model='gpt-6.1-terra', reasoning_effort='low',
                 images=[], schema=schema, prompt=policy+json.dumps(run.editorial_payload(context), ensure_ascii=False)), lookup

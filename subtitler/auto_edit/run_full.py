@@ -1726,8 +1726,14 @@ def export(plans, speech):
             if unit["kind"] == "cutscene":
                 scene = unit["fixed_passage"]
                 for visual in [scene, *scene.get("shared_voice_members", [])]:
-                    fixed_scenes.append(dict(start_ms=visual["visual_start_ms"], end_ms=visual["visual_end_ms"]))
+                    fixed_scenes.append(dict(start_ms=visual["visual_start_ms"], end_ms=visual["visual_end_ms"],
+                                             provisional=(visual.get("visual_confirmation") or {}).get("exit_status")
+                                             == "provisional"))
     scenes = cutscene_markers(rows, fixed_scenes)
+    scenes = [
+        ExoMarker(marker.start_time, marker.end_time, marker.text + "（終了未確認）") if scene["provisional"] else marker
+        for scene, marker in zip(fixed_scenes, scenes, strict=True)
+    ]
     from subtitler.exo import time_to_frame
     from subtitler.narration_consolidation_markers import coincident_fact_markers
 
@@ -1749,7 +1755,6 @@ def export(plans, speech):
     voices = _non_overlapping_markers(voices)
     narrations = _non_overlapping_markers(narrations)
     topics = _non_overlapping_markers(topics)
-    inserts = _non_overlapping_markers(inserts)
     scenes = _non_overlapping_markers(scenes)
     path = review_media.review(
         ROOT,
