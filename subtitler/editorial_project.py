@@ -43,7 +43,7 @@ SOURCE_DERIVED_EDITORIAL_FIELDS = (
 # behavior changes. See AGENTS.md for the mandatory maintenance rule.
 EDITORIAL_STAGE_VERSIONS: dict[str, int] = {
     "source_probe": 6,
-    "transcription": 17,
+    "transcription": 18,
     "visual_learning": 26,
     "semantic_spans": 10,
     "local_reconciliation": 1,
