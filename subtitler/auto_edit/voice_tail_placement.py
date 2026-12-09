@@ -5,6 +5,8 @@ import math
 
 import numpy as np
 
+from subtitler.settled_voice_tail import STRETCHED_TOKEN_MS, separated_final_syllable
+
 
 def separated_activity(samples, rate, start_ms):
     """Find a quiet landing followed by a distinct post-word rise."""
@@ -46,7 +48,7 @@ def apply(run, packet, plan, folder, validate):
         t
         for section in aligned["segments"]
         for t in section["tokens"]
-        if t.get("source") == "ctc" and t["end"] > t["start"]
+        if t.get("source") == "ctc" and t["end"] > t["start"] and any(c.isalnum() for c in t["text"])
     ]
     native = {v["id"]: v for v in packet["protected_audio"]}
     rate = packet.get("export_rate", 60)
@@ -57,23 +59,39 @@ def apply(run, packet, plan, folder, validate):
         if voice is None:
             continue
         start, end = voice["start_ms"], voice["end_ms"]
-        last = max((t["end"] * 1000 for t in tokens if start <= t["start"] * 1000 < end), default=end)
+        final = max((t for t in tokens if start <= t["start"] * 1000 < end), key=lambda t: t["end"], default=None)
+        if final is None:
+            continue
+        token_start, last = final["start"] * 1000, final["end"] * 1000
         # Association with the complete final passage is required. A missing alignment
         # must not make an entire utterance look like an optional sound.
-        if (
-            not any(
-                voice["id"] in p.get("voice_ids", []) and abs(p["end_ms"] - last) <= 35
-                for p in packet.get("semantic_speech", [])
-            )
-            or not 240 <= end - last <= 1500
+        if not any(
+            voice["id"] in p.get("voice_ids", []) and abs(p["end_ms"] - last) <= 35
+            for p in packet.get("semantic_speech", [])
         ):
             continue
-        check_start = math.ceil(last + 80)
-        samples, sample_rate = native_samples(run, check_start, math.ceil(end), "microphone")
-        activity = separated_activity(samples, sample_rate, check_start)
-        if activity is None:
+        estimated = last > end or last - token_start >= STRETCHED_TOKEN_MS
+        if estimated:
+            check_start = math.floor(max(start, token_start - 100))
+            samples, sample_rate = native_samples(run, check_start, math.ceil(end), "microphone")
+            split = separated_final_syllable(
+                samples, sample_rate, context_start_ms=check_start, token_start_ms=token_start,
+            )
+            if split is None:
+                continue
+            last, onset = split
+            quiet_ms = max(last + 110, onset - 80)
+        elif 240 <= end - last <= 1500:
+            check_start = math.ceil(last + 80)
+            samples, sample_rate = native_samples(run, check_start, math.ceil(end), "microphone")
+            activity = separated_activity(samples, sample_rate, check_start)
+            if activity is None:
+                continue
+            quiet_ms, onset = activity
+        else:
             continue
-        quiet_ms, onset = activity
+        if not 240 <= end - last <= 1500:
+            continue
         # Round up onto the export grid. Leave room on each side for frame rounding.
         cut = math.ceil(math.ceil(quiet_ms * rate / 1000) * 1000 / rate)
         left, right = plan["sections"][i : i + 2]
@@ -89,7 +107,8 @@ def apply(run, packet, plan, folder, validate):
             bounded_scope=(lo, hi),
             classify_tail=True,
             question=(
-                f"The final aligned syllable ends around {round(last - lo)} ms into the clip. "
+                f"The final syllable {'appears to end' if estimated else 'is aligned to end'} "
+                f"around {round(last - lo)} ms into the clip. "
                 f"Check for a quiet separation and distinct activity near {round(onset - lo)} ms. "
                 "Determine whether that activity is incidental, part of speech, or expressive."
             ),

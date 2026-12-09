@@ -4,13 +4,17 @@ from typing import Any
 import numpy as np
 
 from .island_activity_bounds import activity_bounds
+from .settled_voice_tail import STRETCHED_TOKEN_MS
 from .vad_recognition_contexts import recognition_contexts
+from .vocal_observation import EXPRESSIVE_VOCALS, INCIDENTAL_VOCALS
 
-RECOVERY_VERSION = 2
+RECOVERY_VERSION = 3
 
 
 def transcribed_voice_activities(result: dict[str, Any], *, pcm: Any, sample_rate: int,
-                                duration_ms: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+                                duration_ms: int,
+                                vocal_observations: tuple[dict[str, Any], ...] = (),
+                                ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     intervals = [dict(start_ms=round(r['start']*1000), end_ms=round(r['end']*1000))
                  for r in result['raw_vad_speech_intervals']]
     scopes = recognition_contexts(intervals, duration_ms=duration_ms, gap_ms=0)
@@ -21,23 +25,27 @@ def transcribed_voice_activities(result: dict[str, Any], *, pcm: Any, sample_rat
     activities = []
     for context in scopes:
         a, b = context['start_ms'], context['end_ms']
-        owned = [t for t in tokens if a <= t['start_ms'] < t['end_ms'] <= b]
+        owned = [t for t in tokens if (a <= t['start_ms'] < t['end_ms'] <= b
+                 or (t['recovery_eligible'] and context['speech_start_ms'] <= t['start_ms']
+                     < context['speech_end_ms'] < t['end_ms'] and any(c.isalnum() for c in t['text'])))]
         activities.append(activity_bounds(context, owned,
             pcm=pcm[round(a*sample_rate/1000):round(b*sample_rate/1000)], sample_rate=sample_rate))
     if any(left['end_ms'] > right['start_ms'] for left, right in zip(activities, activities[1:])):
         raise ValueError('Fresh native voice ownership overlaps')
-    return recover_transcribed_activity(activities, tokens, pcm=pcm, sample_rate=sample_rate)
+    return recover_transcribed_activity(
+        activities, tokens, pcm=pcm, sample_rate=sample_rate, vocal_observations=vocal_observations,
+    )
 
 
 def recover_transcribed_activity(
     activities: list[dict[str, Any]], tokens: list[dict[str, Any]], *,
     pcm: Any, sample_rate: int, rate: int = 60,
+    vocal_observations: tuple[dict[str, Any], ...] = (),
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Keep native VAD ownership; recover only text-supported sound in its gaps.
 
-    Energy is evidence of sound, not a second speech classifier. The aligned text
-    supplies the speech evidence. Long/zero-duration alignments are not sound bounds.
-    Diagnostics stay outside the editor packet; both paths emit the same activities.
+    A localized alignment supplies speech evidence. Stretched timing needs independent
+    evidence from the same acoustic episode. Callers supply source-bound observations.
     """
     audio = np.asarray(pcm)
     if audio.ndim != 1 or sample_rate <= 0 or rate <= 0 or not np.isfinite(audio).all():
@@ -57,6 +65,13 @@ def recover_transcribed_activity(
     step = hop * 1000 / sample_rate
     recovered: list[dict[str, Any]] = []
     unresolved = []
+    incidental_vetoes = []
+    local_vocals = [
+        (a, b, row['kind']) for row in vocal_observations
+        if row.get('audio_role') == 'mic'
+        for a, b in [row['source_interval_ms']]
+        if 0 <= a < b <= duration and b-a <= 1500
+    ]
     for token in tokens:
         a, b = token['start_ms'], token['end_ms']
         if not np.isfinite([a, b]).all() or not 0 <= a <= b <= duration:
@@ -84,6 +99,7 @@ def recover_transcribed_activity(
             else:
                 groups.append([index])
         matched = False
+        reason = 'no_bounded_local_sound'
         for group in groups:
             start, end = (lo+group[0])*step, (lo+group[-1]+1)*step
             if end <= a or start >= b or end-start < 40:
@@ -91,11 +107,22 @@ def recover_transcribed_activity(
             # Require a bounded rise above the local noise, rather than constant hum.
             if group[0] == 0 or group[-1] == len(local)-1 or float(local[group].max()) < floor+15:
                 continue
+            kinds = {kind for lo, hi, kind in local_vocals if lo <= start and end <= hi}
+            incidental = kinds & INCIDENTAL_VOCALS
+            if incidental:
+                incidental_vetoes.append(dict(start_ms=start, end_ms=end, kinds=sorted(incidental)))
+                reason = 'classified_incidental_sound'
+                continue
+            if (b-a >= STRETCHED_TOKEN_MS and not kinds & EXPRESSIVE_VOCALS
+                    and not any(min(end, v['end_ms']) - max(start, v['start_ms']) >= 40 for v in activities)):
+                if reason != 'classified_incidental_sound':
+                    reason = 'stretched_alignment_without_local_vocal_evidence'
+                continue
             recovered.append(dict(start_ms=max(0.0, start-1000/rate),
                                   end_ms=min(duration, end+2000/rate)))
             matched = True
         if not matched:
-            unresolved.append(dict(start_ms=a, end_ms=b, reason='no_bounded_local_sound'))
+            unresolved.append(dict(start_ms=a, end_ms=b, reason=reason))
     merged: list[dict[str, Any]] = []
     for row in sorted([*activities, *recovered], key=lambda r: r['start_ms']):
         if merged and row['start_ms'] <= merged[-1]['end_ms']:
@@ -104,6 +131,7 @@ def recover_transcribed_activity(
             merged.append(dict(row))
     audit = dict(version=RECOVERY_VERSION, recovered_intervals=recovered, unresolved_tokens=unresolved,
                  input_activity_count=len(activities), output_activity_count=len(merged),
+                 incidental_vetoes=incidental_vetoes,
                  timing_basis='transcript_supported_local_microphone_activity',
                  lexical_alignment_verified=False)
     return merged, audit

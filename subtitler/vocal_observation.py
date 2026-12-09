@@ -9,6 +9,10 @@ from pathlib import Path
 from typing import Any
 
 
+INCIDENTAL_VOCALS = frozenset({'breath', 'sniff', 'cough', 'throat_clear'})
+EXPRESSIVE_VOCALS = frozenset({'scream', 'laugh'})
+
+
 @dataclass(frozen=True)
 class VocalAudio:
     source_id: str
@@ -53,9 +57,8 @@ def project_vocal_observations(audio: VocalAudio, pcm_path: Path,
         kinds.add('scream')
     if not accepted_kinds.issubset(kinds):
         raise ValueError('Acceptance does not match observed class')
-    # Subtle incidental breathing need not generate editorial clutter. Explicit
-    # acceptance is still retained, independently of model salience wording.
-    selected = kinds if classification['salience'] == 'obvious' else set(accepted_kinds)
+    # A subtle incidental sound can explain energy mistaken for speech.
+    selected = kinds if classification['salience'] == 'obvious' else accepted_kinds | (kinds & INCIDENTAL_VOCALS)
     observations = []
     for kind in sorted(selected):
         identity = hashlib.sha256(
@@ -65,6 +68,7 @@ def project_vocal_observations(audio: VocalAudio, pcm_path: Path,
             'source_id': audio.source_id, 'source_digest': audio.source_digest,
             'audio_sha256': audio.pcm_sha256, 'audio_role': audio.role,
             'source_interval_ms': [audio.start_ms, audio.end_ms], 'kind': kind,
+            'salience': classification['salience'],
             'authority': ('accepted_class_presence' if kind in accepted_kinds
                           else 'model_classification_observation'),
             'event_extent_ms': None, 'exact_cut_authority': False,

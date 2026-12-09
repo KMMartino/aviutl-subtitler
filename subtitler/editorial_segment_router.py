@@ -115,7 +115,15 @@ _ROUTE_POLICIES = {
     "ordinary": "Ordinary passage: choose complete worthwhile events and their reactions. Do not apply repeated-attempt rules without an evidenced repeated encounter. Narration requires a meaningful knowledge gap.",
     "setup_configuration": "Setup/configuration: carry the resulting plan, consequential choices and reasons into later gameplay. Consider coherent narration condensation of loose deliberation; retain distinctive original banter/discovery and a complete handoff into execution. Omit inconsequential browsing instead of narrating inactivity. Never require narration solely because of a menu or duration.",
     "wave_retries": "Repeated waves: show new demonstrated progress without replaying every already-established successful wave. Distinct failed attempts can contribute useful progress or reactions. Assemble a coherent progression and verify joins; avoid duplicate preprogrammed reveals. Preparation and recovery subepisodes use their own selected treatment.",
-    "boss_retries": "Repeated single-boss attempts: favor one complete winning attempt through its phases. Compress earlier attempts to meaningful new progress or distinct reactions and do not repeat identical introductions. Preserve failure and restart causality. Preparation, recovery and exploration subepisodes do not inherit combat-retention rules.",
+    "boss_retries": (
+        "Repeated single-boss attempts: favor one complete winning attempt through its phases. "
+        "Compress earlier attempts to meaningful new progress or distinct reactions and do not repeat identical "
+        "introductions. When a cut skips the attempt that an earlier approach leads into and the retained attempt "
+        "already has a readable boss entrance, compare a speech-safe departure just after the last retained remark "
+        "with keeping the earlier approach. Keep approach footage that carries distinct setup or makes the failure "
+        "and restart understandable. Preparation, recovery and exploration subepisodes "
+        "do not inherit combat-retention rules."
+    ),
 }
 
 
