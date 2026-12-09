@@ -4,7 +4,7 @@ import tomllib
 import unittest
 
 from subtitler.exo import encode_text_for_exo, generate_exo_audio_object, generate_exo_video_object
-from subtitler.ktm import MAX_OBJECTS, convert_exo_file_to_ktm, exo_to_ktm
+from subtitler.ktm import MAX_OBJECTS, convert_exo_file_to_ktm, convert_exo_file_to_kup, exo_to_ktm, exo_to_kup
 from subtitler.models import ExoMediaSegment
 
 
@@ -27,7 +27,12 @@ class KtmTests(unittest.TestCase):
         self.assertEqual(result["video"]["o0001"], {
             "layer": 1, "start": "0s", "duration": "2s", "group": "g7",
             "effects": [
-                {"type": "video", "file": path, "tracks": {"再生位置": 241}},
+                {
+                    "type": "video",
+                    "file": path,
+                    "tracks": {"再生位置": 241},
+                    "settings": {"frames": 360, "rate": 60, "scale": 1},
+                },
                 {"type": "draw"},
             ],
         })
@@ -63,12 +68,27 @@ class KtmTests(unittest.TestCase):
         for obj in objects.values():
             self.assertEqual((obj["start"], obj["duration"], obj["group"]), ("1/2s", "1/2s", "g2"))
         self.assertEqual(result["video"]["o0003"]["effects"], [
-            {"type": "video", "file": camera, "tracks": {"再生位置": 171, "再生速度": 125.0}},
-            {"type": "クリッピング", "tracks": {"上": 2, "下": 4, "左": 32, "右": 64}},
+            {
+                "type": "video",
+                "file": camera,
+                "tracks": {"再生位置": 171, "再生速度": 125.0},
+                "settings": {"frames": 208, "rate": 60, "scale": 1},
+            },
+            {
+                "type": "クリッピング",
+                "tracks": {"上": 2, "下": 4, "左": 32, "右": 64},
+                "checks": {"中心の位置を変更": 1},
+            },
             {"type": "draw", "tracks": {
                 "x": 625.5, "y": -200.0, "z": 3.5, "拡大率": 45.5, "透明度": 12.5,
             }},
         ])
+        self.assertEqual(result["audio"]["o0002"]["effects"][0], {
+            "type": "audio",
+            "file": game,
+            "tracks": {"再生位置": 0.0},
+            "checks": {"動画ファイルと連携": 1},
+        })
         self.assertEqual(result["audio"]["o0002"]["effects"][1], {"type": "playback", "tracks": {"音量": 0.0}})
         self.assertEqual(result["audio"]["o0004"]["effects"], [
             {"type": "audio", "file": camera, "tracks": {"再生位置": 2.75}, "checks": {"動画ファイルと連携": 0}},
@@ -205,6 +225,141 @@ _name=シーンチェンジ
             with self.assertRaises(ValueError):
                 convert_exo_file_to_ktm(exo)
             self.assertEqual(ktm.read_bytes(), b"existing export")
+
+
+class KupTests(unittest.TestCase):
+    header = "[exedit]\nwidth=2560\nheight=1440\nrate=30000\nscale=1001\naudio_rate=48000\n"
+
+    def test_project_metadata_and_wide_layout_effects(self):
+        segment = ExoMediaSegment(31, 60, 171, 2)
+        path = r"H:\Game Clips\日本語\wide.mkv"
+        transition = """[4]
+start=61
+end=64
+layer=5
+[4.0]
+_name=シーンチェンジ
+type=0
+調整=0.00
+"""
+        exo = "\n".join((
+            self.header,
+            generate_exo_video_object(0, segment, path, crop=(0, 0, 0, 1920)),
+            generate_exo_audio_object(1, segment, path),
+            generate_exo_video_object(2, segment, path, layer=3, crop=(0, 743, 2560, 0),
+                                      scale_percent=70.24, x_position=999, y_position=-475.2),
+            generate_exo_audio_object(3, segment, path, layer=4, volume=0.0, source_start_seconds=2.75),
+            transition,
+        ))
+        name = 'Wide "日本語"\ncut'
+        document = tomllib.loads(exo_to_kup(exo, name=name))
+        self.assertEqual(document["format"], "kup/1")
+        self.assertEqual(document["project"], {
+            "size": [2560, 1440], "fps": [30000, 1001], "audio_rate": 48000, "name": name,
+        })
+        media = {**document["video"], **document["audio"]}
+        self.assertEqual([media[key]["layer"] for key in sorted(media)], [1, 2, 3, 4])
+        for obj in media.values():
+            self.assertEqual((obj["start"], obj["duration"], obj["group"]), (30, 30, "g2"))
+        self.assertEqual(media["o0003"]["effects"], [
+            {
+                "type": "video",
+                "file": path,
+                "tracks": {"再生位置": 171},
+                "settings": {"frames": 200, "rate": 30000, "scale": 1001},
+            },
+            {
+                "type": "クリッピング",
+                "tracks": {"上": 0, "下": 743, "左": 2560, "右": 0},
+                "checks": {"中心の位置を変更": 1},
+            },
+            {"type": "draw", "tracks": {"x": 999.0, "y": -475.2, "z": 0.0, "拡大率": 70.24, "透明度": 0.0}},
+        ])
+        self.assertEqual(media["o0001"]["effects"][1]["tracks"]["右"], 1920)
+        self.assertEqual(media["o0002"]["effects"][0], {
+            "type": "audio",
+            "file": path,
+            "tracks": {"再生位置": 0.0},
+            "checks": {"動画ファイルと連携": 1},
+        })
+        self.assertEqual(media["o0004"]["effects"], [
+            {"type": "audio", "file": path, "tracks": {"再生位置": 2.75}, "checks": {"動画ファイルと連携": 0}},
+            {"type": "playback", "tracks": {"音量": 0.0}},
+        ])
+        self.assertEqual(document["シーンチェンジ"]["o0005"], {
+            "start": 60,
+            "duration": 4,
+            "layer": 5,
+            "effects": [{"type": "シーンチェンジ", "settings": {"type": 0}, "tracks": {"調整": 0.0}}],
+        })
+
+    def test_file_output_preserves_unicode_and_validates_before_replacement(self):
+        path = r"\\server\share\日本語\100%=take;2.mkv"
+        media = generate_exo_video_object(0, ExoMediaSegment(1, 1, 1, 0), path)
+        content = '日本語 🎮\r\n引用"'
+        subtitle = f"""[1]
+start=1
+end=1
+layer=100
+[1.0]
+_name=テキスト
+サイズ=48
+font=ＭＳ ゴシック
+text={encode_text_for_exo(content)}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            exo = Path(directory) / "source.exo"
+            exo.write_bytes((self.header + media + "\n" + subtitle).replace("\n", "\r\n").encode("cp932"))
+            kup = convert_exo_file_to_kup(exo)
+            self.assertEqual(kup, exo.with_suffix(".kup"))
+            explicit = Path(directory) / "export" / "custom.kup"
+            self.assertEqual(convert_exo_file_to_kup(exo, explicit, name="日本語"), explicit)
+            self.assertEqual(tomllib.loads(explicit.read_text(encoding="utf-8"))["project"]["name"], "日本語")
+            data = kup.read_bytes()
+            self.assertTrue(data.startswith(b'format = "kup/1"\n'))
+            self.assertNotIn(b"\r", data)
+            result = tomllib.loads(data.decode("utf-8"))
+            self.assertNotIn("name", result["project"])
+            self.assertEqual(result["video"]["o0001"]["effects"][0]["file"], path)
+            text = result["text"]["o0002"]
+            self.assertEqual((text["start"], text["duration"], text["layer"]), (0, 1, 100))
+            self.assertEqual(text["effects"][0]["content"], content)
+            exo.write_bytes(self.header.replace("audio_rate=48000", "audio_rate=44100").encode("cp932"))
+            with self.assertRaisesRegex(ValueError, "audio_rate must be 48000"):
+                convert_exo_file_to_kup(exo)
+            self.assertEqual(kup.read_bytes(), data)
+
+    def test_accepts_empty_project_and_last_frame(self):
+        self.assertEqual(set(tomllib.loads(exo_to_kup(self.header))), {"format", "project"})
+        source = generate_exo_video_object(0, ExoMediaSegment(10_368_000, 10_368_000, 1, 0), "source.mkv")
+        video = tomllib.loads(exo_to_kup(self.header + source))["video"]["o0001"]
+        self.assertEqual((video["start"], video["duration"]), (10_367_999, 1))
+
+    def test_rejects_invalid_project_settings_and_frame_bounds(self):
+        source = generate_exo_video_object(0, ExoMediaSegment(1, 1, 1, 0), "source.mkv")
+        valid = self.header + source
+        for original, replacement, message in (
+            ("width=2560", "width=0", "project size"),
+            ("height=1440", "height=32768", "project size"),
+            ("rate=30000", "rate=240241", "project fps"),
+            ("scale=1001", "scale=10001", "project fps"),
+            ("rate=30000", "rate=1000", "project fps"),
+            ("rate=30000", "rate=300000", "project fps"),
+            ("audio_rate=48000\n", "", "requires integer EXO"),
+            ("end=1", "end=10368001", "frame range"),
+            ("end=1", "end=0", "duration must be positive"),
+            ("start=1", "start=0", "start must be at least 1"),
+            ("layer=1", "layer=101", "layer must be in"),
+        ):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, message):
+                exo_to_kup(valid.replace(original, replacement, 1))
+
+    def test_rejects_more_than_15000_objects(self):
+        transition = "[{0}]\nstart=1\nend=1\nlayer=1\n[{0}.0]\n_name=シーンチェンジ\n"
+        exo = self.header + "".join(transition.format(index) for index in range(MAX_OBJECTS))
+        self.assertEqual(len(tomllib.loads(exo_to_kup(exo))["シーンチェンジ"]), MAX_OBJECTS)
+        with self.assertRaisesRegex(ValueError, "at most 15000 objects"):
+            exo_to_kup(exo + transition.format(MAX_OBJECTS))
 
 
 if __name__ == "__main__":

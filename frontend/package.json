@@ -12,10 +12,10 @@
   "main": "dist-electron/main/main.js",
   "scripts": {
     "postinstall": "node node_modules/electron/install.js",
-    "dev": "vite --host 127.0.0.1",
+    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "clean:electron": "node scripts/clean-electron.mjs",
     "electron": "npm run clean:electron && tsc -p tsconfig.node.json && set ELECTRON_RUN_AS_NODE=&& electron .",
-    "start": "concurrently \"npm run dev\" \"wait-on http://127.0.0.1:5173 && npm run electron\"",
+    "start": "node scripts/launch-electron.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "lint": "eslint src",
     "format:check": "prettier --check package.json tsconfig.json tsconfig.node.json vite.config.ts vitest.config.ts scripts/*.mjs",

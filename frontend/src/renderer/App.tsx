@@ -1,17 +1,39 @@
+import { History } from "lucide-react";
 import MomentExtractionPanel, { type MomentDraft, type MomentExtractionHandle } from "./components/MomentExtractionPanel";
 import type { SourceDownload } from "./components/SourceUrlInput";
-import type { MomentExtractionRequest } from "./lib/types";
-import CreatorWorkspace from "./components/CreatorWorkspace";
+import type {
+  AppSettings,
+  AutoEditOutputs,
+  AutoEditPreflightResult,
+  BrollCandidate,
+  BrollReviewDecision,
+  CoreWorkflowSettings,
+  CutSilenceEncoderPreset,
+  EditorialCutApplicationResult,
+  EditorialProjectRequest,
+  EditorialRestartMode,
+  EditorialSourceSelection,
+  EncoderProbeResult,
+  MomentExtractionRequest,
+  PathStatus,
+  RunEvent,
+  RunState,
+  SilenceCutCandidate,
+  SilenceCutDecision,
+  WorkflowConfig,
+  WorkflowName,
+} from "./lib/types";
+import CreatorWorkspace, { type ProjectDrawerSection } from "./components/CreatorWorkspace";
 import { speechPath } from "../shared/creatorProject";
 import type { CreatorProject, ProjectResult } from "../shared/creatorProject";
 import { buildEditorialSources } from "./lib/editorialPairing";
+import { recordingIdsFor, upsertRecordings } from "./lib/projectRecordings";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { ArrowLeft, Library, Settings as SettingsIcon } from "lucide-react";
-import ModeSelector from "./components/ModeSelector";
-import ThemeSelector from "./components/ThemeSelector";
+import Sidebar, { type SidebarDestination } from "./components/Sidebar";
+import SetupGuideModal from "./components/SetupGuideModal";
+import AutoEditPanel, { type AutoEditStageMap } from "./components/AutoEditPanel";
 import InputPanel from "./components/InputPanel";
-import SilenceProjectPanel from "./components/SilenceProjectPanel";
-import SettingsPanel from "./components/SettingsPanel";
+import SettingsPanel, { type SettingsTab } from "./components/SettingsPanel";
 import GlossaryPanel from "./components/GlossaryPanel";
 import RunPanel from "./components/RunPanel";
 import LogViewer from "./components/LogViewer";
@@ -22,7 +44,7 @@ import MediaLibraryScreen from "./components/MediaLibraryScreen";
 import BrollReviewScreen from "./components/BrollReviewScreen";
 import { applyCoreSettings, extractCoreSettings } from "./lib/configPatch";
 import { defaultEditorialCheckpointPath, defaultOutputPath, defaultSidecarDir, joinPath } from "./lib/paths";
-import type { AppSettings, BrollCandidate, BrollReviewDecision, CoreWorkflowSettings, CutSilenceEncoderPreset, EditorialCutApplicationResult, EditorialProjectRequest, EditorialRestartMode, EncoderProbeResult, PathStatus, RunEvent, RunState, SilenceCutCandidate, SilenceCutDecision, WorkflowConfig, WorkflowName } from "./lib/types";
+import { defaultAutoEditExoPath, evaluateCoreSetup, mapRunExitToState } from "./lib/coreSetup";
 import { isLocalWorkflow } from "../shared/workflowCatalog";
 import { useBatchedLog } from "./hooks/useBatchedLog";
 import { useMediaAnalysis } from "./hooks/useMediaAnalysis";
@@ -33,6 +55,8 @@ import { useRuntimeSetup } from "./hooks/useRuntimeSetup";
 import { clampResize, resizeFromKey } from "./lib/resizeInteraction";
 import { defaultSettingsExpansion, updateSettingsExpansion, workflowFamily, type SettingsExpansionByFamily } from "./lib/settingsExpansion";
 import { useI18n } from "./i18n";
+
+const SETUP_GUIDE_DISMISSED_KEY = "subutl.setupGuideDismissed.v3";
 
 export default function App() {
   const { setLocale, t } = useI18n();
@@ -48,11 +72,24 @@ export default function App() {
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
   const downloadCancelled = useRef(false);
+
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("runtime");
+  const [setupGuideOpen, setSetupGuideOpen] = useState(false);
+  const setupGuideAutoChecked = useRef(false);
+
+  // Auto-Edit state
+  const [autoEditOutputPath, setAutoEditOutputPath] = useState("");
+  const [autoEditPreflight, setAutoEditPreflight] = useState<AutoEditPreflightResult | null>(null);
+  const [autoEditStages, setAutoEditStages] = useState<AutoEditStageMap>({});
+  const [autoEditActiveCheckpoint, setAutoEditActiveCheckpoint] = useState("");
+  const [autoEditCompletedOutputs, setAutoEditCompletedOutputs] = useState<Partial<AutoEditOutputs> | null>(null);
+
   useEffect(() => {
     void window.subtitler.projectCatalog().then(catalog => setDefaultProjectDirectory(catalog.defaultDirectory))
       .catch((error: unknown) => setNotice(String(error)));
     return window.subtitler.onSourceProgress(setDownloadProgress);
   }, []);
+
   const momentDraft = useRef<MomentDraft | null>(null);
   const onMomentDraft = useCallback((value: MomentDraft) => { momentDraft.current = value; }, []);
   const [momentSpec, setMomentSpec] = useState<MomentExtractionRequest | null>(null);
@@ -65,28 +102,48 @@ export default function App() {
     setMomentSpec(value); setMomentAudioTrack(track);
   }, []);
   useEffect(() => window.subtitler.onYtDlpOutdated(() => setYtDlpOutdated(true)), []);
+
   function changeEditorialProject(value: EditorialProjectRequest) {
     setEditorialProject(value);
-    const directory = creatorProjectRef.current?.directory;
-    if (!directory) return;
+    const current = creatorProjectRef.current;
+    const directory = current?.directory;
+    if (!current || !directory) return;
+    // Auto-Edit works on one recording at a time: upsert it into the project rather
+    // than replacing the project's recordings, and keep it selected.
+    const ids = recordingIdsFor(current.recordings, value.sources, () => crypto.randomUUID());
+    if (ids[0]) setCreatorRecordingId(ids[0]);
     setProjectSaving(true);
     projectSaveQueue.current = projectSaveQueue.current.then(async () => {
       const project = creatorProjectRef.current;
       if (!project || project.directory !== directory) return;
-      const recordings = value.sources.map((source) => ({ id: project.recordings.find((recording) => recording.source.visualPath === source.visualPath)?.id ?? crypto.randomUUID(), source }));
+      const recordings = upsertRecordings(project.recordings, value.sources, ids);
       const saved = await window.subtitler.updateProject({ ...project, recordings, editorial: value });
       creatorProjectRef.current = saved; setCreatorProject(saved);
     }).catch((error: unknown) => setNotice(String(error)));
     const pending = projectSaveQueue.current;
     void pending.finally(() => { if (pending === projectSaveQueue.current) setProjectSaving(false); });
   }
+
   const [creatorRecordingId, setCreatorRecordingId] = useState("");
+  const [projectDrawerOpen, setProjectDrawerOpen] = useState(false);
+  const [projectDrawerSection, setProjectDrawerSection] = useState<ProjectDrawerSection | null>(null);
+  const closeProjectDrawer = useCallback(() => setProjectDrawerOpen(false), []);
+  function openProjectDrawer(section: ProjectDrawerSection | null = null) {
+    setProjectDrawerSection(section);
+    setProjectDrawerOpen(true);
+  }
+  /** Editorial sources for a workflow: Auto-Edit uses only the selected recording. */
+  function editorialSourcesFor(project: CreatorProject, recordingId: string, nextWorkflow: WorkflowName | undefined) {
+    if (nextWorkflow !== "hosted-long-stream") return project.recordings.map((recording) => recording.source);
+    const recording = project.recordings.find((item) => item.id === recordingId) ?? project.recordings[0];
+    return recording ? [recording.source] : [];
+  }
   function receiveProject(project: CreatorProject | null) {
     creatorProjectRef.current = project;
     setCreatorProject(project);
     if (project) {
-      setEditorialProject({ ...project.editorial, sources: project.recordings.map((recording) => recording.source) });
       const recording = project.recordings.find((recording) => recording.id === creatorRecordingId) ?? project.recordings[0];
+      setEditorialProject({ ...project.editorial, sources: editorialSourcesFor(project, recording?.id ?? "", settings?.selectedWorkflow) });
       setCreatorRecordingId(recording?.id ?? "");
       setInputPath(recording ? (settings?.selectedWorkflow === "hosted-long-stream" ? recording.source.visualPath : speechPath(recording.source)) : "");
     } else {
@@ -95,9 +152,9 @@ export default function App() {
     }
     setEditorialResumeCheckpoint(""); setEditorialExtensionCheckpoint(""); setReviewedEditorialProject("");
   }
+
   const [startupError, setStartupError] = useState("");
   const pathRequest = useRef(0);
-  const [projectRoot, setProjectRoot] = useState("");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   useEffect(() => { if (settings?.selectedWorkflow && settings.selectedWorkflow !== "hosted-long-stream") lastSubtitleWorkflow.current = settings.selectedWorkflow; }, [settings?.selectedWorkflow]);
   const [configs, setConfigs] = useState<Record<WorkflowName, WorkflowConfig> | null>(null);
@@ -136,7 +193,7 @@ export default function App() {
   const [silenceReview, setSilenceReview] = useState<{ runId: string; reviewId: string; candidates: SilenceCutCandidate[] } | null>(null);
   const [brollReview, setBrollReview] = useState<{ runId: string; reviewId: string; candidates: BrollCandidate[] } | null>(null);
   const workflow = extraction ? "hosted-long-stream" : settings?.selectedWorkflow ?? "local";
-  const { envStatus, envStatusLoaded, hostedVerification, verifyingHosted, hostedSelectionReady, verifyHosted } = useHostedModels({ settings, coreSettings, setCoreSettings, setNotice });
+  const { envStatus, envStatusLoaded, hostedVerification, verifyingHosted, hostedSelectionReady, verifyHosted, applyEnvStatus } = useHostedModels({ settings, coreSettings, setCoreSettings, setNotice });
   const {
     localModelStatus,
     setLocalModelStatus,
@@ -190,6 +247,35 @@ export default function App() {
   const [inputWidth, setInputWidth] = useState(48);
   const [logsHeight, setLogsHeight] = useState(24);
 
+  const coreSetup = useMemo(() => evaluateCoreSetup({
+    runtimeStatus,
+    envStatus,
+    localModelStatus,
+    llamaServerExists: Boolean(pathStatus.llamaServer?.exists),
+  }), [runtimeStatus, envStatus, localModelStatus, pathStatus.llamaServer?.exists]);
+
+  // Auto-open core-only Setup Guide once on launch when core setup is incomplete
+  useEffect(() => {
+    if (setupGuideAutoChecked.current || !runtimeStatus || !envStatusLoaded) return;
+    setupGuideAutoChecked.current = true;
+    if (coreSetup.complete) return;
+    try {
+      if (window.localStorage.getItem(SETUP_GUIDE_DISMISSED_KEY) === "1") return;
+    } catch {
+      // Ignore storage failures.
+    }
+    setSetupGuideOpen(true);
+  }, [runtimeStatus, envStatusLoaded, coreSetup.complete]);
+
+  function dismissSetupGuide() {
+    setSetupGuideOpen(false);
+    try {
+      window.localStorage.setItem(SETUP_GUIDE_DISMISSED_KEY, "1");
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
   const hostedReady = workflow !== "hosted" || hostedSelectionReady;
   const localReady = workflow !== "local" || Boolean(localModelStatus?.installed && pathStatus.llamaServer?.exists);
   const ffmpegReady = Boolean(runtimeStatus?.ffmpeg.ready);
@@ -207,9 +293,11 @@ export default function App() {
     && (!renderCutVideo || (settings?.cutSilenceEncoderPreset !== "unconfigured" && selectedEncoderProbe?.available && !probingEncoders))
   );
   const editorialMapEnabled = workflow === "hosted-long-stream";
-  const editorialReady = !editorialMapEnabled || Boolean(
-    editorialResumeCheckpoint || (editorialProject.sources.length === 1
-      && editorialProject.sources[0].roleConfirmed && editorialProject.titleOrGame.trim())
+  const autoEditMode = editorialMapEnabled && !extraction;
+  const editorialReady = !autoEditMode || Boolean(
+    (editorialResumeCheckpoint || (editorialProject.sources.length === 1
+      && editorialProject.sources[0].roleConfirmed && editorialProject.titleOrGame.trim()))
+    && (autoEditPreflight === null || autoEditPreflight.ready)
   );
   const projectDownloadLocation = creatorProject ? joinPath(creatorProject.directory, "Sources") : t("input.newProjectDownload", { path: defaultProjectDirectory });
   const pendingDownload = extraction ? momentDownload : subtitleDownload;
@@ -218,7 +306,7 @@ export default function App() {
   const canRun = downloadReady && (extraction ? Boolean(momentSpec && !acquiringSource && pythonReady && pythonRequirementsReady && ffmpegReady && envStatus.keysPresent.OPENAI_API_KEY && (configs?.["hosted-long-stream"].backend?.transcriber !== "gemini" || envStatus.keysPresent.GEMINI_API_KEY) && alignmentReady) : Boolean(!projectSaving && !acquiringSource && settings && configs && configPaths && pythonReady && pythonRequirementsReady && hostedReady && localReady && (
     reviewedEditorialProject
       ? editorialMapEnabled
-      : (downloadRequested || inputPath || editorialResumeCheckpoint || editorialExtensionCheckpoint) && (downloadRequested || outputPath) && ffmpegReady && alignmentReady && (downloadRequested ? (!renderCutVideo || Boolean(selectedEncoderProbe?.available)) : cutSilenceReady) && editorialReady
+      : (downloadRequested || inputPath || editorialResumeCheckpoint || editorialExtensionCheckpoint) && (downloadRequested || outputPath || autoEditOutputPath) && ffmpegReady && alignmentReady && (downloadRequested ? (!renderCutVideo || Boolean(selectedEncoderProbe?.available)) : cutSilenceReady) && editorialReady
   )));
 
   const hostedProviders = coreSettings?.hosted ? [coreSettings.hosted.transcriptionProvider, coreSettings.hosted.fallbackTranscriptionProvider, coreSettings.hosted.cleanupProvider] : [];
@@ -227,9 +315,11 @@ export default function App() {
     : workflow === "hosted" && hostedProviders.some(provider => !envStatus.keysPresent[provider === "openai" ? "OPENAI_API_KEY" : "GEMINI_API_KEY"]));
   const runBlockedReason = canRun ? ""
     : runtimeStatus && (!runtimeStatus.python.ready || !runtimeStatus.python.requirementsInstalled) ? t("run.pythonBlocked")
+    : autoEditMode && autoEditPreflight && !autoEditPreflight.ready ? t("autoEdit.preflightBlocked")
+    : autoEditMode && !editorialResumeCheckpoint && editorialProject.sources.length > 1 ? t("run.autoEditSingleSource")
+    : autoEditMode && !editorialResumeCheckpoint && (!editorialProject.sources.length || !editorialProject.sources[0]?.roleConfirmed || !editorialProject.titleOrGame.trim()) ? t("autoEdit.sourceBlocked")
     : missingHostedKey ? t("run.hostedBlocked")
     : workflow === "local" && (localModelStatus?.installed === false || pathStatus.llamaServer?.exists === false) ? t("run.localBlocked")
-    : !extraction && editorialMapEnabled && !editorialResumeCheckpoint && editorialProject.sources.length > 1 ? t("run.autoEditSingleSource")
     : !reviewedEditorialProject && runtimeStatus?.ffmpeg.ready === false ? t("run.ffmpegBlocked")
     : !reviewedEditorialProject && (extraction || !editorialMapEnabled) && coreSettings?.alignment?.offlineModelCache && runtimeStatus && !alignmentReady ? t("run.alignmentBlocked")
     : renderCutVideo && !probingEncoders && selectedEncoderProbe?.available === false ? t("run.encoderBlocked")
@@ -262,6 +352,9 @@ export default function App() {
     if (!inputPath || !settings) return;
     setOutputPath(editorialResumeCheckpoint || editorialExtensionCheckpoint || (editorialMapEnabled ? defaultEditorialCheckpointPath(inputPath) : defaultOutputPath(inputPath, settings.selectedWorkflow)));
     setSidecarDir(defaultSidecarDir(inputPath));
+    if (editorialMapEnabled && !autoEditOutputPath) {
+      setAutoEditOutputPath(defaultAutoEditExoPath(inputPath));
+    }
   }, [inputPath, settings?.selectedWorkflow, editorialMapEnabled, editorialResumeCheckpoint, editorialExtensionCheckpoint]);
 
   useEffect(() => {
@@ -333,7 +426,6 @@ export default function App() {
     try {
       const appState = await window.subtitler.getAppState();
       setStartupError("");
-      setProjectRoot(appState.projectRoot);
       setSettings(appState.settings);
       setConfigs(appState.configs);
       setConfigPaths(appState.configPaths);
@@ -403,8 +495,8 @@ export default function App() {
     if (settings.selectedWorkflow !== "hosted-long-stream") lastSubtitleWorkflow.current = settings.selectedWorkflow;
     if (nextWorkflow !== "hosted-long-stream") lastSubtitleWorkflow.current = nextWorkflow;
     if (creatorProject) {
-      setEditorialProject({ ...creatorProject.editorial, sources: creatorProject.recordings.map((recording) => recording.source) });
       const recording = creatorProject.recordings.find((recording) => recording.id === creatorRecordingId) ?? creatorProject.recordings[0];
+      setEditorialProject({ ...creatorProject.editorial, sources: editorialSourcesFor(creatorProject, recording?.id ?? "", nextWorkflow) });
       if (recording) { setCreatorRecordingId(recording.id); handleInput(nextWorkflow === "hosted-long-stream" ? recording.source.visualPath : speechPath(recording.source)); }
     }
     const next = { ...settings, selectedWorkflow: nextWorkflow };
@@ -421,9 +513,6 @@ export default function App() {
 
   function handleInput(path: string) {
     setInputPath(path);
-    // A file dialog can return the current path again. React will not rerun an
-    // inputPath-dependent effect for the same string, so explicitly identify
-    // every user selection as a fresh analysis request.
     setMediaAnalysisRevision((revision) => revision + 1);
     clearAnalysis();
     if (settings) {
@@ -450,8 +539,9 @@ export default function App() {
     } catch (error) { setRunState("failed"); throw error; }
   }
 
-  async function startRun() {
+  async function startRun(overrideResumeCheckpoint?: string) {
     if (!settings || !configPaths || !coreSettings) return;
+    const resumeCkpt = overrideResumeCheckpoint ?? editorialResumeCheckpoint;
     downloadCancelled.current = false;
     try {
       let runInputPath = inputPath;
@@ -515,26 +605,32 @@ export default function App() {
       await persistWorkflowSettings(false);
       await projectSaveQueue.current;
       let project = creatorProjectRef.current;
-      if (!editorialResumeCheckpoint && !editorialExtensionCheckpoint) {
+      const customAutoEditOutput = autoEditMode ? autoEditOutputPath.trim() : "";
+      if (!resumeCkpt && !editorialExtensionCheckpoint && (!autoEditMode || !customAutoEditOutput)) {
         const sources = editorialMapEnabled ? editorialProject.sources : buildEditorialSources([{ path: runInputPath, analysis: runAnalysis ?? await window.subtitler.analyzeMedia(runInputPath) }]);
         if (!project) project = await window.subtitler.createProject((runInputPath.split(/[\\/]/).pop() ?? "Untitled project").replace(/\.[^.]+$/, ""));
         const recordings = editorialMapEnabled
-          ? sources.map((source) => ({ id: project!.recordings.find((recording) => recording.source.visualPath === source.visualPath)?.id ?? crypto.randomUUID(), source }))
+          ? upsertRecordings(project.recordings, sources, recordingIdsFor(project.recordings, sources, () => crypto.randomUUID()))
           : project.recordings.some((recording) => speechPath(recording.source) === runInputPath)
             ? project.recordings : [...project.recordings, ...sources.map((source) => ({ id: crypto.randomUUID(), source }))];
         project = await window.subtitler.updateProject({ ...project, recordings, editorial: editorialMapEnabled ? editorialProject : project.editorial });
         creatorProjectRef.current = project; setCreatorProject(project);
       }
+      if (autoEditMode) {
+        setAutoEditStages({});
+        setAutoEditCompletedOutputs(null);
+        if (resumeCkpt) setAutoEditActiveCheckpoint(resumeCkpt);
+      }
       clearLogs();
       setRunState("running");
       setElapsedMs(0);
       const result = await window.subtitler.startRun({
-        creatorProjectDirectory: !editorialResumeCheckpoint && !editorialExtensionCheckpoint ? project?.directory : undefined,
+        creatorProjectDirectory: !resumeCkpt && !editorialExtensionCheckpoint && (!autoEditMode || !customAutoEditOutput) ? project?.directory : undefined,
         creatorRecordingId: !editorialMapEnabled ? project?.recordings.find((recording) => speechPath(recording.source) === runInputPath)?.id : undefined,
         workflow,
         freshRun: false,
-        inputPath: editorialResumeCheckpoint || editorialExtensionCheckpoint || runInputPath,
-        outputPath: runOutputPath,
+        inputPath: resumeCkpt || editorialExtensionCheckpoint || runInputPath,
+        outputPath: runOutputPath || (runInputPath ? defaultEditorialCheckpointPath(runInputPath) : ""),
         configPath: configPaths[workflow],
         envFile: settings.envFile,
         audioTrack: downloadRequested ? 0 : coreSettings.audioTrack,
@@ -544,13 +640,14 @@ export default function App() {
         cutSilenceEncoderPreset: settings.cutSilenceEncoderPreset,
         silencePreviewHeight: settings.silencePreviewHeight,
         silencePreviewFps: settings.silencePreviewFps,
-        editorialProject: editorialMapEnabled && (!editorialResumeCheckpoint || Boolean(editorialExtensionCheckpoint)) ? {
+        editorialProject: editorialMapEnabled && (!resumeCkpt || Boolean(editorialExtensionCheckpoint)) ? {
           ...editorialProject,
           outputLocale: editorialExtensionCheckpoint ? editorialProject.outputLocale ?? "en" : settings.appLocale
         } : undefined,
-        editorialCheckpoint: editorialMapEnabled ? (editorialResumeCheckpoint || editorialExtensionCheckpoint || undefined) : undefined,
-        editorialCheckpointSources: editorialMapEnabled && (editorialResumeCheckpoint || editorialExtensionCheckpoint) && editorialProject.sources.length ? editorialProject.sources : undefined,
-        editorialRestartFrom: editorialMapEnabled && (editorialResumeCheckpoint || editorialExtensionCheckpoint) ? editorialRestartFrom : undefined,
+        editorialCheckpoint: editorialMapEnabled ? (resumeCkpt || editorialExtensionCheckpoint || undefined) : undefined,
+        editorialCheckpointSources: editorialMapEnabled && (resumeCkpt || editorialExtensionCheckpoint) && editorialProject.sources.length ? editorialProject.sources : undefined,
+        editorialOutputPath: autoEditMode && !resumeCkpt && customAutoEditOutput ? customAutoEditOutput : undefined,
+        editorialRestartFrom: editorialMapEnabled && (resumeCkpt || editorialExtensionCheckpoint) ? editorialRestartFrom : undefined,
         editorialExtend: editorialMapEnabled && Boolean(editorialExtensionCheckpoint) ? true : undefined
       });
       if (result.project) { creatorProjectRef.current = result.project; setCreatorProject(result.project); }
@@ -564,6 +661,35 @@ export default function App() {
       if (!reviewedEditorialProject) replaceLogs(message ? `${message}\n` : "");
       setNotice(message || t("notice.runStartFailed"));
     }
+  }
+
+  function resumePausedAutoEdit(checkpointPath: string) {
+    setEditorialResumeCheckpoint(checkpointPath);
+    void startRun(checkpointPath);
+  }
+
+  /** Selects a project recording; in Auto-Edit it becomes the single editorial source. */
+  function selectProjectRecording(id: string, source: EditorialSourceSelection) {
+    setCreatorRecordingId(id);
+    if (!autoEditMode) {
+      handleInput(speechPath(source));
+      return;
+    }
+    if (id === creatorRecordingId && editorialProject.sources[0]?.visualPath === source.visualPath) return;
+    setEditorialProject((current) => ({ ...current, sources: [source] }));
+    setEditorialResumeCheckpoint("");
+    setAutoEditActiveCheckpoint("");
+    setAutoEditStages({});
+    setAutoEditCompletedOutputs(null);
+    setAutoEditOutputPath(defaultAutoEditExoPath(source.visualPath));
+    handleInput(source.visualPath);
+  }
+
+  function stepProjectRecording(offset: number) {
+    const recordings = creatorProject?.recordings ?? [];
+    const index = recordings.findIndex((recording) => recording.id === creatorRecordingId);
+    const next = recordings[index + offset];
+    if (index >= 0 && next) selectProjectRecording(next.id, next.source);
   }
 
   async function cancelRun(immediate = false, requestedRunId = activeRunId) {
@@ -581,14 +707,26 @@ export default function App() {
       appendLog(event.text);
     } else if (event.type === "auto-edit-progress") {
       const { progress } = event;
-      if ("stage" in progress) appendLog(`${progress.stage.replaceAll("_", " ")} · ${progress.status}\n`);
+      if ("checkpoint" in progress && progress.checkpoint) {
+        setAutoEditActiveCheckpoint(progress.checkpoint);
+      }
+      if ("stage" in progress) {
+        setAutoEditStages((current) => ({ ...current, [progress.stage]: progress.status }));
+        appendLog(`${progress.stage.replaceAll("_", " ")} · ${progress.status}\n`);
+      } else if ("exo_path" in progress) {
+        setAutoEditCompletedOutputs({
+          exo_path: progress.exo_path,
+          narration_exo_paths: progress.narration_exo_paths,
+        });
+      }
     } else if (event.type === "exit") {
       const directory = creatorProjectRef.current?.directory;
       if (directory) void window.subtitler.openProject(directory).then((project) => { creatorProjectRef.current = project; setCreatorProject(project); }).catch((error: unknown) => setNotice(String(error)));
       setElapsedMs(event.elapsedMs);
-      setRunState(event.cancelled || event.interrupted ? "cancelled" : event.code === 0 ? "succeeded" : "failed");
-      if (event.interrupted) appendLog(`\n${t("run.autoEditInterrupted")}\n`);
-      else if (!event.cancelled && event.code === 0) appendLog("\nRun complete.\n");
+      const nextState = mapRunExitToState(event);
+      setRunState(nextState);
+      if (nextState === "paused") appendLog(`\n${t("run.autoEditInterrupted")}\n`);
+      else if (nextState === "succeeded") appendLog("\nRun complete.\n");
       setActiveRunId("");
       setSilenceReview(null);
       setBrollReview(null);
@@ -655,9 +793,33 @@ export default function App() {
   }
 
   function openCutSilenceSettings() {
+    setSettingsTab("runtime");
     setView("settings");
     const family = workflowFamily(workflow);
     setSettingsExpansion((current) => ({ ...current, [family]: { ...(current[family] ?? currentSettingsExpansion), cutSilence: true } }));
+  }
+
+  function handleSidebarSelect(destination: SidebarDestination) {
+    setProjectDrawerOpen(false);
+    if (destination === "library") {
+      setLibraryVisited(true);
+      setView("library");
+      return;
+    }
+    if (destination === "settings") {
+      setView("settings");
+      return;
+    }
+    setView("main");
+    if (destination === "moments") {
+      setExtraction(true);
+    } else if (destination === "auto-edit") {
+      setExtraction(false);
+      setWorkflow("hosted-long-stream");
+    } else {
+      setExtraction(false);
+      setWorkflow(lastSubtitleWorkflow.current);
+    }
   }
 
   function startColumnResize(event: PointerEvent<HTMLDivElement>) {
@@ -726,213 +888,435 @@ export default function App() {
     serverExists: Boolean(pathStatus.llamaServer?.exists),
   });
 
-  return (
-    <main className={view === "main" ? (extraction ? "app creator-app moments-app" : "app creator-app") : "app"}>
-      <header className="topbar">
-        <div>
-          <h1>SubUtl</h1>
-          <div className="subtle" title={projectRoot}>{creatorProject?.name ?? t("project.workspace")}</div>
-        </div>
-        <div className="topbar-controls">
-          <ModeSelector workflow={workflow} extraction={extraction} onExtract={() => { setExtraction(true); setView((current) => current === "library" ? current : "main"); }} onChange={(next) => { setExtraction(false); setView((current) => current === "library" ? current : "main"); setWorkflow(next === "hosted-long-stream" ? next : lastSubtitleWorkflow.current); }} disabled={runState === "running" || runState === "reviewing" || acquiringSource || projectSaving} />
-          <ThemeSelector value={settings.theme} onChange={(theme) => {
-            const next = { ...settings, theme };
-            setSettings(next);
-            void saveSettings(next);
-          }} />
-          {view === "main" ? (
-            <>
-              <button className="topbar-button" onClick={() => { setLibraryVisited(true); setView("library"); }}><Library size={16} /> {t("shell.library")}</button>
-              <button className="topbar-button" onClick={() => setView("settings")}><SettingsIcon size={16} /> {t("shell.settings")}</button>
-            </>
-          ) : (
-            <button className="topbar-button" onClick={() => setView("main")}><ArrowLeft size={16} /> {t("common.back")}</button>
-          )}
-        </div>
-      {ytDlpOutdated && <section className="row" style={{ gridColumn: "1 / -1" }} role="status"><span>{t("moments.outdated")}</span><button disabled={ytDlpUpdating || Boolean(runtimeAction) || acquiringSource || runState === "running"} onClick={() => { setYtDlpUpdating(true); void window.subtitler.installOrUpdateYtDlp().then(() => { setYtDlpOutdated(false); void refreshRuntimeStatus(); }).catch((error: unknown) => setNotice(String(error))).finally(() => setYtDlpUpdating(false)); }}>{t("moments.update")}</button></section>}
-      </header>
-      {view === "main" && !extraction && <CreatorWorkspace suggestedName={inputPath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "")} onResume={resumeProjectResult} onBusyChange={setAcquiringSource} project={creatorProject} selectedRecording={creatorRecordingId} disabled={runState === "running" || runState === "reviewing" || acquiringSource || projectSaving} onProject={receiveProject} onSelect={(id, source) => { setCreatorRecordingId(id); handleInput(editorialMapEnabled ? source.visualPath : speechPath(source)); }} />}
+  const activeDestination: SidebarDestination = view === "library"
+    ? "library"
+    : view === "settings"
+      ? "settings"
+      : extraction
+        ? "moments"
+        : editorialMapEnabled
+          ? "auto-edit"
+          : "subtitles";
 
-      {libraryVisited && <div className="library-host" hidden={view !== "library"}><MediaLibraryScreen /></div>}
-      {view === "library" ? null : view === "settings" ? (
-        <div className="settings-view">
-          <SettingsPanel
-            momentAnalysisModel={extraction ? String(configs?.["hosted-long-stream"].editorial?.analysis_model ?? "gpt-5.6-luna") : undefined}
-            workflow={workflow}
-            appLocale={settings.appLocale}
-            settings={coreSettings}
+  const busySwitching = runState === "running" || runState === "reviewing" || acquiringSource || projectSaving;
+
+  return (
+    <div className="app-shell">
+      <Sidebar
+        active={activeDestination}
+        projectName={creatorProject?.name ?? null}
+        projectPath={creatorProject?.directory}
+        projectPanelOpen={projectDrawerOpen}
+        taskRunning={runState === "running" || runState === "reviewing"}
+        locale={settings.appLocale}
+        setupIncomplete={coreSetup.attentionNeeded}
+        disabled={busySwitching}
+        onSelect={handleSidebarSelect}
+        onToggleProjectPanel={() => (projectDrawerOpen ? closeProjectDrawer() : openProjectDrawer(null))}
+        onOpenSetupGuide={() => setSetupGuideOpen(true)}
+        onLocale={(appLocale) => updateMachineSettings({ appLocale })}
+      />
+
+      <main className={view === "main" ? (autoEditMode ? "app-content auto-edit-app" : extraction ? "app-content creator-app moments-app" : "app-content creator-app") : "app-content"}>
+        {ytDlpOutdated && (
+          <section className="ytdlp-banner" role="status">
+            <span>{t("moments.outdated")}</span>
+            <button
+              disabled={ytDlpUpdating || Boolean(runtimeAction) || acquiringSource || runState === "running"}
+              onClick={() => {
+                setYtDlpUpdating(true);
+                void window.subtitler.installOrUpdateYtDlp()
+                  .then(() => { setYtDlpOutdated(false); void refreshRuntimeStatus(); })
+                  .catch((error: unknown) => setNotice(String(error)))
+                  .finally(() => setYtDlpUpdating(false));
+              }}
+            >
+              {t("moments.update")}
+            </button>
+          </section>
+        )}
+
+        <CreatorWorkspace
+          open={projectDrawerOpen}
+          focusSection={projectDrawerSection}
+          suggestedName={inputPath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "")}
+          onClose={closeProjectDrawer}
+          onResume={resumeProjectResult}
+          onBusyChange={setAcquiringSource}
+          project={creatorProject}
+          selectedRecording={creatorRecordingId}
+          disabled={busySwitching}
+          onProject={receiveProject}
+          onSelect={selectProjectRecording}
+        />
+
+        {libraryVisited && <div className="library-host" hidden={view !== "library"}><MediaLibraryScreen /></div>}
+
+        {view === "library" ? null : view === "settings" ? (
+          <div className="settings-view">
+            <SettingsPanel
+              activeTab={settingsTab}
+              onTabChange={setSettingsTab}
+              momentAnalysisModel={extraction ? String(configs?.["hosted-long-stream"].editorial?.analysis_model ?? "gpt-5.6-luna") : undefined}
+              workflow={workflow}
+              appLocale={settings.appLocale}
+              theme={settings.theme}
+              settings={coreSettings}
+              envFile={settings.envFile}
+              envStatus={envStatus}
+              codexHome={settings.codexHome ?? ""}
+              hostedVerification={hostedVerification}
+              verifyingHosted={verifyingHosted}
+              pathStatus={pathStatus}
+              modelsDirectory={settings.modelsDirectory}
+              localModelStatus={localModelStatus}
+              localProfiles={localProfiles}
+              localProfileStatuses={localProfileStatuses}
+              selectedLocalProfile={settings.localModelProfile}
+              downloadingModels={downloadingModels}
+              deletingManaged={managedDeleteAction}
+              modelDownloadMode={settings.modelDownloadMode ?? "direct"}
+              hfDownloaderStatus={hfDownloaderStatus}
+              installingHfDownloader={installingHfDownloader}
+              llamaBackends={llamaBackends}
+              selectedLlamaBackend={settings.llamaBackend}
+              llamaRelease={llamaRelease}
+              managedLlamaStatus={managedLlamaStatus}
+              currentLlamaState={currentLlamaState}
+              downloadingLlama={downloadingLlama}
+              pythonPath={settings.pythonPath}
+              pythonReady={pythonReady}
+              runtimeStatus={runtimeStatus}
+              runtimeAction={runtimeAction}
+              runtimeFeedback={runtimeFeedback}
+              ytDlpDenoPath={settings.ytDlpDenoPath ?? ""}
+              ytDlpCookiesBrowser={settings.ytDlpCookiesBrowser ?? ""}
+              ytDlpCookiesProfile={settings.ytDlpCookiesProfile ?? ""}
+              sidecarsEnabled={settings.sidecarsEnabled}
+              sidecarDir={sidecarDir}
+              outputPath={outputPath}
+              runActive={runState === "running"}
+              expansion={currentSettingsExpansion}
+              onToggleExpansion={(section) => setSettingsExpansion((current) => ({
+                ...current,
+                [currentWorkflowFamily]: updateSettingsExpansion(current[currentWorkflowFamily] ?? currentSettingsExpansion, section),
+              }))}
+              onAppLocale={(appLocale) => updateMachineSettings({ appLocale })}
+              onTheme={(theme) => updateMachineSettings({ theme })}
+              onOpenSetupGuide={() => setSetupGuideOpen(true)}
+              onChange={setCoreSettings}
+              onPythonPath={(pythonPath) => {
+                const next = { ...settings, pythonPath };
+                setSettings(next);
+                void saveSettings(next);
+              }}
+              onEnvFile={setEnvFile}
+              onEnvStatusUpdated={applyEnvStatus}
+              onCodexHome={(codexHome) => updateMachineSettings({ codexHome })}
+              onSidecar={setSidecarDir}
+              onSidecarsEnabled={(sidecarsEnabled) => {
+                const next = { ...settings, sidecarsEnabled };
+                setSettings(next);
+                void saveSettings(next);
+              }}
+              onVerifyHosted={verifyHosted}
+              onModelsDirectory={(modelsDirectory) => {
+                const next = { ...settings, modelsDirectory };
+                setSettings(next);
+                void saveSettings(next);
+              }}
+              onDownloadLocalModels={downloadLocalModels}
+              onDeleteLocalModels={deleteLocalModels}
+              onModelDownloadMode={(modelDownloadMode) => {
+                const next = { ...settings, modelDownloadMode };
+                setSettings(next);
+                void saveSettings(next);
+              }}
+              onInstallHfDownloader={installHfDownloader}
+              onLocalProfile={(localModelProfile) => {
+                const next = { ...settings, localModelProfile };
+                setSettings(next);
+                setLocalModelStatus(null);
+                void saveSettings(next);
+              }}
+              onLlamaBackend={(llamaBackend) => {
+                const next = { ...settings, llamaBackend };
+                setSettings(next);
+                setManagedLlamaStatus(null);
+                void saveSettings(next);
+              }}
+              onCheckLlamaRelease={checkLlamaRelease}
+              onDownloadLlama={downloadLlama}
+              onDeleteLlama={deleteManagedLlama}
+              onUseManagedLlama={useManagedLlama}
+              onRevertManagedLlama={(path) => useManagedLlama(path)}
+              onRefreshRuntime={refreshRuntimeStatus}
+              onCreateManagedPython={createManagedPythonEnv}
+              onInstallPythonRequirements={installPythonRequirements}
+              onDeleteManagedPython={deleteManagedPythonEnv}
+              onDownloadFfmpeg={downloadFfmpeg}
+              onDeleteFfmpeg={deleteManagedFfmpeg}
+              onInstallOrUpdateYtDlp={installOrUpdateYtDlp}
+              onDeleteYtDlp={deleteManagedYtDlp}
+              onYtDlpDenoPath={(ytDlpDenoPath) => {
+                const next = { ...settings, ytDlpDenoPath };
+                setSettings(next);
+                void saveSettings(next);
+              }}
+              onYtDlpCookiesBrowser={(ytDlpCookiesBrowser) => {
+                const next = { ...settings, ytDlpCookiesBrowser };
+                setSettings(next);
+                void saveSettings(next);
+              }}
+              onYtDlpCookiesProfile={(ytDlpCookiesProfile) => {
+                const next = { ...settings, ytDlpCookiesProfile };
+                setSettings(next);
+                void saveSettings(next);
+              }}
+              onDownloadAlignment={downloadAlignmentModel}
+              onDeleteAlignment={deleteManagedAlignmentModel}
+              cutSilenceEncoderPreset={settings.cutSilenceEncoderPreset}
+              silencePreviewHeight={settings.silencePreviewHeight}
+              silencePreviewFps={settings.silencePreviewFps}
+              encoderProbes={encoderProbes}
+              probingEncoders={probingEncoders}
+              onCutSilenceEncoder={(cutSilenceEncoderPreset: CutSilenceEncoderPreset) => updateMachineSettings({ cutSilenceEncoderPreset })}
+              onSilencePreviewHeight={(silencePreviewHeight) => updateMachineSettings({ silencePreviewHeight })}
+              onSilencePreviewFps={(silencePreviewFps) => updateMachineSettings({ silencePreviewFps })}
+              onProbeEncoders={() => void probeEncoders()}
+            />
+          </div>
+        ) : autoEditMode ? (
+          <AutoEditPanel
+            value={editorialProject}
+            outputExoPath={autoEditOutputPath}
+            resumeCheckpoint={editorialResumeCheckpoint}
+            activeCheckpoint={autoEditActiveCheckpoint}
+            runState={runState}
+            stageProgress={autoEditStages}
+            completedOutputs={autoEditCompletedOutputs}
             envFile={settings.envFile}
             envStatus={envStatus}
-            hostedVerification={hostedVerification}
-            verifyingHosted={verifyingHosted}
-            pathStatus={pathStatus}
-            modelsDirectory={settings.modelsDirectory}
-            localModelStatus={localModelStatus}
-            localProfiles={localProfiles}
-            localProfileStatuses={localProfileStatuses}
-            selectedLocalProfile={settings.localModelProfile}
-            downloadingModels={downloadingModels}
-            deletingManaged={managedDeleteAction}
-            modelDownloadMode={settings.modelDownloadMode ?? "direct"}
-            hfDownloaderStatus={hfDownloaderStatus}
-            installingHfDownloader={installingHfDownloader}
-            llamaBackends={llamaBackends}
-            selectedLlamaBackend={settings.llamaBackend}
-            llamaRelease={llamaRelease}
-            managedLlamaStatus={managedLlamaStatus}
-            currentLlamaState={currentLlamaState}
-            downloadingLlama={downloadingLlama}
-            pythonPath={settings.pythonPath}
-            pythonReady={pythonReady}
-            runtimeStatus={runtimeStatus}
-            runtimeAction={runtimeAction}
-            runtimeFeedback={runtimeFeedback}
-            ytDlpDenoPath={settings.ytDlpDenoPath ?? ""}
-            ytDlpCookiesBrowser={settings.ytDlpCookiesBrowser ?? ""}
-            ytDlpCookiesProfile={settings.ytDlpCookiesProfile ?? ""}
-            sidecarsEnabled={settings.sidecarsEnabled}
-            sidecarDir={sidecarDir}
-            outputPath={outputPath}
-            runActive={runState === "running"}
-            expansion={currentSettingsExpansion}
-            onToggleExpansion={(section) => setSettingsExpansion((current) => ({
-              ...current,
-              [currentWorkflowFamily]: updateSettingsExpansion(current[currentWorkflowFamily] ?? currentSettingsExpansion, section),
-            }))}
-            onAppLocale={(appLocale) => {
-              const next = { ...settings, appLocale };
-              setSettings(next);
-              void saveSettings(next, false);
+            codexHome={settings.codexHome ?? ""}
+            disabled={runState === "running"}
+            projectName={creatorProject?.name ?? null}
+            recordingIndex={creatorProject?.recordings.findIndex((recording) => recording.id === creatorRecordingId) ?? -1}
+            recordingCount={creatorProject?.recordings.length ?? 0}
+            historyCount={creatorProject?.results.length ?? 0}
+            logs={logs}
+            elapsed={elapsed}
+            canRun={canRun}
+            blockedReason={runBlockedReason}
+            onChange={changeEditorialProject}
+            onPrimarySource={handleInput}
+            onOutputExoPath={setAutoEditOutputPath}
+            onResumeCheckpoint={setEditorialResumeCheckpoint}
+            onResumePausedRun={resumePausedAutoEdit}
+            onPreflightChange={setAutoEditPreflight}
+            onEnvStatusUpdated={applyEnvStatus}
+            onOpenRuntimeSettings={() => { setSettingsTab("runtime"); setView("settings"); }}
+            onPreviousRecording={() => stepProjectRecording(-1)}
+            onNextRecording={() => stepProjectRecording(1)}
+            onOpenProject={openProjectDrawer}
+            onClearLogs={clearLogs}
+            onConfigure={() => {
+              setSettingsTab(missingHostedKey ? "apiKeys" : "runtime");
+              setView("settings");
             }}
-            onChange={setCoreSettings}
-            onPythonPath={(pythonPath) => {
-              const next = { ...settings, pythonPath };
-              setSettings(next);
-              void saveSettings(next);
-            }}
-            onEnvFile={setEnvFile}
-            onSidecar={setSidecarDir}
-            onSidecarsEnabled={(sidecarsEnabled) => {
-              const next = { ...settings, sidecarsEnabled };
-              setSettings(next);
-              void saveSettings(next);
-            }}
-            onVerifyHosted={verifyHosted}
-            onModelsDirectory={(modelsDirectory) => {
-              const next = { ...settings, modelsDirectory };
-              setSettings(next);
-              void saveSettings(next);
-            }}
-            onDownloadLocalModels={downloadLocalModels}
-            onDeleteLocalModels={deleteLocalModels}
-            onModelDownloadMode={(modelDownloadMode) => {
-              const next = { ...settings, modelDownloadMode };
-              setSettings(next);
-              void saveSettings(next);
-            }}
-            onInstallHfDownloader={installHfDownloader}
-            onLocalProfile={(localModelProfile) => {
-              const next = { ...settings, localModelProfile };
-              setSettings(next);
-              setLocalModelStatus(null);
-              void saveSettings(next);
-            }}
-            onLlamaBackend={(llamaBackend) => {
-              const next = { ...settings, llamaBackend };
-              setSettings(next);
-              setManagedLlamaStatus(null);
-              void saveSettings(next);
-            }}
-            onCheckLlamaRelease={checkLlamaRelease}
-            onDownloadLlama={downloadLlama}
-            onDeleteLlama={deleteManagedLlama}
-            onUseManagedLlama={useManagedLlama}
-            onRevertManagedLlama={(path) => useManagedLlama(path)}
-            onRefreshRuntime={refreshRuntimeStatus}
-            onCreateManagedPython={createManagedPythonEnv}
-            onInstallPythonRequirements={installPythonRequirements}
-            onDeleteManagedPython={deleteManagedPythonEnv}
-            onDownloadFfmpeg={downloadFfmpeg}
-            onDeleteFfmpeg={deleteManagedFfmpeg}
-            onInstallOrUpdateYtDlp={installOrUpdateYtDlp}
-            onDeleteYtDlp={deleteManagedYtDlp}
-            onYtDlpDenoPath={(ytDlpDenoPath) => {
-              const next = { ...settings, ytDlpDenoPath };
-              setSettings(next);
-              void saveSettings(next);
-            }}
-            onYtDlpCookiesBrowser={(ytDlpCookiesBrowser) => {
-              const next = { ...settings, ytDlpCookiesBrowser };
-              setSettings(next);
-              void saveSettings(next);
-            }}
-            onYtDlpCookiesProfile={(ytDlpCookiesProfile) => {
-              const next = { ...settings, ytDlpCookiesProfile };
-              setSettings(next);
-              void saveSettings(next);
-            }}
-            onDownloadAlignment={downloadAlignmentModel}
-            onDeleteAlignment={deleteManagedAlignmentModel}
-            cutSilenceEncoderPreset={settings.cutSilenceEncoderPreset}
-            silencePreviewHeight={settings.silencePreviewHeight}
-            silencePreviewFps={settings.silencePreviewFps}
-            encoderProbes={encoderProbes}
-            probingEncoders={probingEncoders}
-            onCutSilenceEncoder={(cutSilenceEncoderPreset: CutSilenceEncoderPreset) => updateMachineSettings({ cutSilenceEncoderPreset })}
-            onSilencePreviewHeight={(silencePreviewHeight) => updateMachineSettings({ silencePreviewHeight })}
-            onSilencePreviewFps={(silencePreviewFps) => updateMachineSettings({ silencePreviewFps })}
-            onProbeEncoders={() => void probeEncoders()}
+            onRun={() => void startRun()}
+            onCancel={() => void cancelRun()}
           />
-        </div>
-      ) : (
-      <div className="main-workspace" style={{ "--logs-height": `${logsHeight}%` } as React.CSSProperties}>
-        <div className="primary-flow" style={{ "--input-width": `${inputWidth}%` } as React.CSSProperties}>
-          <div className="input-stack">
-            {extraction ? <MomentExtractionPanel ref={momentPanel} download={momentDownload} onDownload={setMomentDownload} defaultDownloadLocation={projectDownloadLocation} initial={momentDraft.current} onDraft={onMomentDraft} disabled={runState === "running"} onBusy={setAcquiringSource} onReady={onMomentReady} /> : editorialMapEnabled ? <SilenceProjectPanel value={editorialProject} disabled={runState === "running"}
-              onChange={changeEditorialProject} onPrimarySource={handleInput} /> : <InputPanel
-              download={subtitleDownload} onDownload={setSubtitleDownload} defaultDownloadLocation={projectDownloadLocation}
-              inputPath={inputPath}
-              audioTrack={coreSettings.audioTrack}
-              analysis={analysis}
-              analyzing={analyzing}
-              analysisError={analysisError}
-              disabled={runState === "running"}
-              onInput={(path) => { setSubtitleDownload(value => ({ ...value, url: "" })); handleInput(path); }}
-              onAudioTrack={(value) => setCoreSettings({ ...coreSettings, audioTrack: value })}
-            />}
+        ) : (
+          <div className="ae-shell ws-shell" data-state={runState}>
+            <header className="ae-head">
+              <div className="ae-head-l">
+                <h1 className="ae-title">{t(extraction ? "sidebar.moments" : "sidebar.subtitles")}</h1>
+                <button
+                  type="button"
+                  className="ae-crumb"
+                  onClick={() => openProjectDrawer("recordings")}
+                  title={t("sidebar.openProjectPanel")}
+                >
+                  <span className="ae-crumb-project">{creatorProject?.name ?? t("sidebar.noProject")}</span>
+                  {inputPath && !extraction && (
+                    <>
+                      <span className="ae-crumb-sep">/</span>
+                      <span className="ae-crumb-recording">{inputPath.split(/[\\/]/).pop()}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <button type="button" className="ae-btn" onClick={() => openProjectDrawer("history")}>
+                <History size={13} />
+                {t("autoEdit.history")}
+                {(creatorProject?.results.length ?? 0) > 0 && <span className="ae-count">{creatorProject?.results.length}</span>}
+              </button>
+              <div className={`ae-progress-line${runState === "running" ? " running" : runState === "succeeded" ? " done" : ""}`} aria-hidden="true" />
+            </header>
 
+            <div className="ws-body" style={{ "--input-width": `${inputWidth}%` } as React.CSSProperties}>
+              <div className="ws-setup">
+                {extraction ? (
+                  <MomentExtractionPanel
+                    ref={momentPanel}
+                    download={momentDownload}
+                    onDownload={setMomentDownload}
+                    defaultDownloadLocation={projectDownloadLocation}
+                    initial={momentDraft.current}
+                    onDraft={onMomentDraft}
+                    disabled={runState === "running"}
+                    onBusy={setAcquiringSource}
+                    onReady={onMomentReady}
+                  />
+                ) : (
+                  <InputPanel
+                    download={subtitleDownload}
+                    onDownload={setSubtitleDownload}
+                    defaultDownloadLocation={projectDownloadLocation}
+                    inputPath={inputPath}
+                    audioTrack={coreSettings.audioTrack}
+                    analysis={analysis}
+                    analyzing={analyzing}
+                    analysisError={analysisError}
+                    disabled={runState === "running"}
+                    onInput={(path) => { setSubtitleDownload(value => ({ ...value, url: "" })); handleInput(path); }}
+                    onAudioTrack={(value) => setCoreSettings({ ...coreSettings, audioTrack: value })}
+                  />
+                )}
+              </div>
+
+              <div
+                className="resize-divider column-divider ws-col-divider"
+                role="separator"
+                aria-label={t("shell.resizeColumns")}
+                aria-orientation="vertical"
+                aria-valuemin={38}
+                aria-valuemax={72}
+                aria-valuenow={Math.round(inputWidth)}
+                aria-valuetext={t("shell.inputWidth", { percent: Math.round(inputWidth) })}
+                tabIndex={0}
+                title={t("shell.resizeColumnsHelp")}
+                onPointerDown={startColumnResize}
+                onKeyDown={(event) => resizeWithKeyboard(event, inputWidth, "vertical", 38, 72, setInputWidth)}
+              />
+
+              <aside className="ae-rail ws-rail" style={{ "--logs-height": `${logsHeight}%` } as React.CSSProperties}>
+                <div className="ws-rail-sections">
+                  {extraction ? (
+                    <section className="panel stack">
+                      <div className="panel-title">{t("project.results")}</div>
+                      <p className="ae-muted-note">{t("moments.outputHelp")}</p>
+                      {momentOutput && runState === "succeeded" && (
+                        <div className="button-row">
+                          <button type="button" className="ae-btn accent" onClick={() => void window.subtitler.openPath(momentOutput.replace(/\.json$/, ".html"))}>{t("moments.report")}</button>
+                          <button type="button" className="ae-btn" onClick={() => void window.subtitler.openPath(momentOutput.replace(/\.json$/, ".exo"))}>{t("moments.exo")}</button>
+                          <button type="button" className="ae-btn" onClick={() => void window.subtitler.showItemInFolder(momentOutput)}>{t("project.files")}</button>
+                        </div>
+                      )}
+                    </section>
+                  ) : (editorialResumeCheckpoint || editorialExtensionCheckpoint || reviewedEditorialProject) ? (
+                    <OutputPanel
+                      outputPath={outputPath}
+                      editorial={editorialMapEnabled}
+                      disabled={runState === "running" || Boolean(editorialResumeCheckpoint || editorialExtensionCheckpoint)}
+                      onOutput={setOutputPath}
+                    />
+                  ) : (
+                    <section className="panel creator-output-summary">
+                      <div className="panel-title">{t("project.results")}</div>
+                      {creatorProject?.results.some((result) => result.status === "complete") ? creatorProject.results.filter((result) => result.status === "complete").slice(-3).reverse().flatMap((result) => (result.deliverablePaths ?? [result.deliverablePath ?? result.outputPath]).map((file) => (
+                        <div className="result-file-row" key={`${result.id}:${file}`}>
+                          <span title={file}>{file.split(/[\\/]/).pop()}</span>
+                          <button type="button" className="ghost-link" onClick={() => void window.subtitler.showItemInFolder(file)}>{t("project.files")}</button>
+                        </div>
+                      ))) : <p className="ae-muted-note">{t("project.emptyResults")}</p>}
+                    </section>
+                  )}
+                  {!extraction && (
+                    <AdditionalSettingsPanel
+                      audioTracks={analysis?.audioTracks}
+                      paired={editorialProject.sources.length > 0 && editorialProject.sources.every((source) => source.mode === "paired" && source.roleConfirmed)}
+                      workflow={workflow}
+                      settings={coreSettings}
+                      encoder={settings.cutSilenceEncoderPreset}
+                      encoderReady={Boolean(selectedEncoderProbe?.available) && !probingEncoders}
+                      encoderChecking={probingEncoders}
+                      hasVideo={Boolean(analysis?.videoCodec)}
+                      frameRateMode={analysis?.frameRateMode ?? "unknown"}
+                      disabled={runState === "running"}
+                      onConfigure={openCutSilenceSettings}
+                      onChange={setCoreSettings}
+                    />
+                  )}
+                  {!extraction && !editorialMapEnabled && (
+                    <GlossaryPanel value={glossary} onChange={setGlossary} onSave={saveGlossary} onImport={importGlossary} />
+                  )}
+                </div>
+
+                <div
+                  className="resize-divider log-divider ws-log-divider"
+                  role="separator"
+                  aria-label={t("shell.resizeLogs")}
+                  aria-orientation="horizontal"
+                  aria-valuemin={14}
+                  aria-valuemax={48}
+                  aria-valuenow={Math.round(logsHeight)}
+                  aria-valuetext={t("shell.logHeight", { percent: Math.round(logsHeight) })}
+                  tabIndex={0}
+                  title={t("shell.resizeLogsHelp")}
+                  onPointerDown={startLogResize}
+                  onKeyDown={(event) => resizeWithKeyboard(event, logsHeight, "horizontal", 14, 48, setLogsHeight)}
+                />
+                <LogViewer variant="console" logs={logs} onClear={clearLogs} />
+              </aside>
+            </div>
+
+            <RunPanel
+              variant="footer"
+              processingMode={!extraction && !editorialMapEnabled ? workflow as "local" | "hosted" : undefined}
+              onProcessingMode={setWorkflow}
+              download={downloadRequested || downloading}
+              downloadProgress={downloading ? downloadProgress : undefined}
+              blockedReason={runBlockedReason}
+              onConfigure={() => {
+                setSettingsTab(missingHostedKey ? "apiKeys" : "runtime");
+                setView("settings");
+              }}
+              state={runState}
+              elapsed={elapsed}
+              canRun={canRun}
+              onRun={() => void startRun()}
+              onCancel={cancelRun}
+            />
           </div>
-          <div className="resize-divider column-divider" role="separator" aria-label={t("shell.resizeColumns")} aria-orientation="vertical" aria-valuemin={38} aria-valuemax={72} aria-valuenow={Math.round(inputWidth)} aria-valuetext={t("shell.inputWidth", { percent: Math.round(inputWidth) })} tabIndex={0} title={t("shell.resizeColumnsHelp")} onPointerDown={startColumnResize} onKeyDown={(event) => resizeWithKeyboard(event, inputWidth, "vertical", 38, 72, setInputWidth)} />
-          <div className="flow-side">
+        )}
 
+        <SetupGuideModal
+          open={setupGuideOpen}
+          runtimeStatus={runtimeStatus}
+          runtimeAction={runtimeAction}
+          envFile={settings.envFile}
+          envStatus={envStatus}
+          localModelStatus={localModelStatus}
+          llamaServerExists={Boolean(pathStatus.llamaServer?.exists)}
+          onCreateManagedPython={createManagedPythonEnv}
+          onInstallPythonRequirements={installPythonRequirements}
+          onDownloadFfmpeg={downloadFfmpeg}
+          onDownloadAlignment={downloadAlignmentModel}
+          onEnvStatusUpdated={applyEnvStatus}
+          onOpenLocalSettings={() => {
+            dismissSetupGuide();
+            setExtraction(false);
+            setWorkflow("local");
+            setSettingsTab("models");
+            setView("settings");
+          }}
+          onClose={dismissSetupGuide}
+        />
 
-          {extraction ? <section className="panel stack"><div className="panel-title">{t("project.results")}</div><p>{t("moments.outputHelp")}</p>
-            {momentOutput && runState === "succeeded" && <><button onClick={() => void window.subtitler.openPath(momentOutput.replace(/\.json$/, ".html"))}>{t("moments.report")}</button><button onClick={() => void window.subtitler.openPath(momentOutput.replace(/\.json$/, ".exo"))}>{t("moments.exo")}</button><button onClick={() => void window.subtitler.showItemInFolder(momentOutput)}>{t("project.files")}</button></>}
-          </section> : (editorialResumeCheckpoint || editorialExtensionCheckpoint || reviewedEditorialProject) ? <OutputPanel
-            outputPath={outputPath}
-            editorial={editorialMapEnabled}
-            disabled={runState === "running" || Boolean(editorialResumeCheckpoint || editorialExtensionCheckpoint)}
-            onOutput={setOutputPath}
-          /> : <section className="panel creator-output-summary"><div className="panel-title">{t("project.results")}</div>
-            {creatorProject?.results.some((result) => result.status === "complete") ? creatorProject.results.filter((result) => result.status === "complete").slice(-3).reverse().flatMap((result) => (result.deliverablePaths ?? [result.deliverablePath ?? result.outputPath]).map((file) => <div className="result-file-row" key={`${result.id}:${file}`}>
-              <span>{file.split(/[\\/]/).pop()}</span>
-              <button onClick={() => void window.subtitler.showItemInFolder(file)}>{t("project.files")}</button>
-            </div>)) : <p>{t("project.emptyResults")}</p>}
-          </section>}
-           {!extraction && <AdditionalSettingsPanel audioTracks={analysis?.audioTracks} paired={editorialProject.sources.length > 0 && editorialProject.sources.every((source) => source.mode === "paired" && source.roleConfirmed)} workflow={workflow} settings={coreSettings} encoder={settings.cutSilenceEncoderPreset} encoderReady={Boolean(selectedEncoderProbe?.available) && !probingEncoders} encoderChecking={probingEncoders} hasVideo={Boolean(analysis?.videoCodec)} frameRateMode={analysis?.frameRateMode ?? "unknown"} disabled={runState === "running"} onConfigure={openCutSilenceSettings} onChange={setCoreSettings} />}
-          {!extraction && !editorialMapEnabled && <GlossaryPanel value={glossary} onChange={setGlossary} onSave={saveGlossary} onImport={importGlossary} />}
-          </div>
-        </div>
-        <div className="resize-divider log-divider" role="separator" aria-label={t("shell.resizeLogs")} aria-orientation="horizontal" aria-valuemin={14} aria-valuemax={48} aria-valuenow={Math.round(logsHeight)} aria-valuetext={t("shell.logHeight", { percent: Math.round(logsHeight) })} tabIndex={0} title={t("shell.resizeLogsHelp")} onPointerDown={startLogResize} onKeyDown={(event) => resizeWithKeyboard(event, logsHeight, "horizontal", 14, 48, setLogsHeight)} />
-        <div className="logs-row">
-          <RunPanel processingMode={!extraction && !editorialMapEnabled ? workflow as "local" | "hosted" : undefined} onProcessingMode={setWorkflow} download={downloadRequested || downloading} downloadProgress={downloading ? downloadProgress : undefined} blockedReason={runBlockedReason} onConfigure={() => setView("settings")} state={runState} elapsed={elapsed} canRun={canRun} onRun={startRun} onCancel={cancelRun}
-               />
-          <LogViewer logs={logs} onClear={clearLogs} />
-        </div>
-      </div>
-      )}
-      {notice && <div className="toast" role="status">{notice}</div>}
-    </main>
+        {notice && <div className="toast" role="status">{notice}</div>}
+      </main>
+    </div>
   );
 }
 

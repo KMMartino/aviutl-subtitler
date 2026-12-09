@@ -6,20 +6,22 @@ import TooltipLabel from "../TooltipLabel";
 import SetupSection from "./SetupSection";
 import { useI18n } from "../../i18n";
 
-type Props = { analysisModel?: string; settings: CoreWorkflowSettings; envFile: string; envStatus: EnvStatus; verification: HostedModelVerification | null; verifying: boolean; expanded: boolean; onToggle(): void; onChange(settings: CoreWorkflowSettings): void; onEnvFile(path: string): void; onVerify(): void };
+type Props = { analysisModel?: string; settings: CoreWorkflowSettings; envFile: string; envStatus: EnvStatus; verification: HostedModelVerification | null; verifying: boolean; expanded: boolean; hideEnvSetup?: boolean; onToggle(): void; onChange(settings: CoreWorkflowSettings): void; onEnvFile(path: string): void; onVerify(): void };
 
-export default function HostedSettingsSection({ analysisModel, settings, envFile, envStatus, verification, verifying, expanded, onToggle, onChange, onEnvFile, onVerify }: Props) {
+export default function HostedSettingsSection({ analysisModel, settings, envFile, envStatus, verification, verifying, expanded, hideEnvSetup = false, onToggle, onChange, onEnvFile, onVerify }: Props) {
   const { t } = useI18n();
   const hosted = settings.hosted ?? { transcriptionProvider: "gemini", transcriptionModel: APPROVED_MODELS.gemini38Flash, fallbackTranscriptionProvider: "openai", fallbackTranscriptionModel: APPROVED_MODELS.openaiTranscriptionGpt, cleanupProvider: "openai", cleanupModel: APPROVED_MODELS.openaiCleanup6Luna, automatic: true, envFile: "" };
   function setCost(estimateCostOnly: boolean) { onChange({ ...settings, cost: { estimateCostOnly } }); }
   async function pickEnv() { const path = await window.subtitler.chooseFile(); if (path) onEnvFile(path); }
   return <>
-    <SetupSection title={t("settings.hosted.apiKeys")} detail={envStatus.exists ? t("settings.hosted.keySelected") : t("settings.hosted.chooseEnv")} ready={envStatus.exists} expanded={expanded} onToggle={onToggle}>
-      <label><TooltipLabel text={t("settings.hosted.envHelp")}>{t("settings.hosted.envFile")}</TooltipLabel><div className="row"><input value={envFile} onChange={(event) => onEnvFile(event.target.value)} /><button className="icon-button" onClick={pickEnv} title={t("settings.hosted.chooseEnvAria")}><FolderOpen size={17} /></button></div></label>
-      <div className="status-grid"><EnvBadge label=".env" ok={envStatus.exists} /><EnvBadge label="OPENAI_API_KEY" ok={envStatus.keysPresent.OPENAI_API_KEY} /><EnvBadge label="GEMINI_API_KEY" ok={envStatus.keysPresent.GEMINI_API_KEY} /><EnvBadge label="DASHSCOPE_API_KEY" ok={Boolean(envStatus.keysPresent.DASHSCOPE_API_KEY)} /></div>
-      <button onClick={onVerify} disabled={verifying || !envStatus.exists}><RefreshCw size={16} className={verifying ? "spin" : ""} /> {verifying ? t("settings.hosted.checkingApis") : t("settings.hosted.verify")}</button>
-      {verification && <VerificationSummary result={verification} />}
-    </SetupSection>
+    {!hideEnvSetup && (
+      <SetupSection title={t("settings.hosted.apiKeys")} detail={envStatus.exists ? t("settings.hosted.keySelected") : t("settings.hosted.chooseEnv")} ready={envStatus.exists} expanded={expanded} onToggle={onToggle}>
+        <label><TooltipLabel text={t("settings.hosted.envHelp")}>{t("settings.hosted.envFile")}</TooltipLabel><div className="row"><input value={envFile} onChange={(event) => onEnvFile(event.target.value)} /><button className="icon-button" onClick={pickEnv} title={t("settings.hosted.chooseEnvAria")}><FolderOpen size={17} /></button></div></label>
+        <div className="status-grid"><EnvBadge label=".env" ok={envStatus.exists} /><EnvBadge label="OPENAI_API_KEY" ok={envStatus.keysPresent.OPENAI_API_KEY} /><EnvBadge label="GEMINI_API_KEY" ok={envStatus.keysPresent.GEMINI_API_KEY} /><EnvBadge label="DASHSCOPE_API_KEY" ok={Boolean(envStatus.keysPresent.DASHSCOPE_API_KEY)} /></div>
+        <button onClick={onVerify} disabled={verifying || !envStatus.exists}><RefreshCw size={16} className={verifying ? "spin" : ""} /> {verifying ? t("settings.hosted.checkingApis") : t("settings.hosted.verify")}</button>
+        {verification && <VerificationSummary result={verification} />}
+      </SetupSection>
+    )}
     <div className="stack">
       <label className="check"><input type="checkbox" checked={hosted.automatic ?? false} onChange={(event) => onChange({ ...settings, hosted: { ...hosted, automatic: event.target.checked } })} />{t("settings.hosted.automatic")}</label>
       {hosted.automatic && <p>{t("settings.hosted.hierarchy")}</p>}

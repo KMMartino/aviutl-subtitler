@@ -1,9 +1,17 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { selectConfiguredHostedSettings, isHostedSelectionConfigured, isHostedSelectionVerified, selectVerifiedHostedSettings } from "../lib/hostedSelection";
 import type { AppSettings, CoreWorkflowSettings, EnvStatus, HostedModelVerification } from "../lib/types";
 import { useI18n } from "../i18n";
 
-const emptyEnv: EnvStatus = { exists: false, keysPresent: { OPENAI_API_KEY: false, GEMINI_API_KEY: false } };
+const emptyEnv: EnvStatus = {
+  exists: false,
+  keysPresent: {
+    OPENAI_API_KEY: false,
+    GEMINI_API_KEY: false,
+    DASHSCOPE_API_KEY: false,
+    PERPLEXITY_API_KEY: false,
+  },
+};
 
 type Options = {
   settings: AppSettings | null;
@@ -19,6 +27,22 @@ export function useHostedModels({ settings, coreSettings, setCoreSettings, setNo
   const [envStatus, setEnvStatus] = useState<EnvStatus>(emptyEnv);
   const [hostedVerification, setHostedVerification] = useState<HostedModelVerification | null>(null);
   const [verifyingHosted, setVerifyingHosted] = useState(false);
+
+  const refreshEnvStatus = useCallback(async (envFile = settings?.envFile) => {
+    if (!envFile) return;
+    const request = ++requestRevision.current;
+    const status = await window.subtitler.getEnvStatus(envFile);
+    if (request === requestRevision.current) {
+      setEnvStatus(status);
+      setLoadedEnvFile(envFile);
+    }
+  }, [settings?.envFile]);
+
+  const applyEnvStatus = useCallback((status: EnvStatus) => {
+    setEnvStatus(status);
+    setHostedVerification(null);
+    if (settings?.envFile) setLoadedEnvFile(settings.envFile);
+  }, [settings?.envFile]);
 
   useEffect(() => {
     if (!settings) return;
@@ -61,5 +85,7 @@ export function useHostedModels({ settings, coreSettings, setCoreSettings, setNo
     verifyingHosted,
     hostedSelectionReady: isHostedSelectionVerified(coreSettings, hostedVerification) || isHostedSelectionConfigured(coreSettings, envStatus),
     verifyHosted,
+    refreshEnvStatus,
+    applyEnvStatus,
   };
 }

@@ -481,7 +481,7 @@ export type RunEvent =
   | { type: "broll-review-required"; runId: string; reviewId: string; candidates: BrollCandidate[] }
   | { type: "silence-cut-output"; runId: string; path: string };
 
-export type RunState = "idle" | "running" | "reviewing" | "succeeded" | "failed" | "cancelled";
+export type RunState = "idle" | "running" | "reviewing" | "paused" | "succeeded" | "failed" | "cancelled";
 
 export type AppState = {
   settings: AppSettings;

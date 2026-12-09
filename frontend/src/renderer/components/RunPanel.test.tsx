@@ -29,4 +29,11 @@ describe("run readiness", () => {
     expect(html).toMatch(/disabled="" aria-pressed="true"[^>]*>Hosted/);
   });
 
+  it("renders the unified workspace footer variant with mode switcher and CTA", () => {
+    const html = renderToStaticMarkup(<I18nProvider><RunPanel variant="footer" state="idle" elapsed="00:00" canRun processingMode="local" onProcessingMode={vi.fn()} onRun={vi.fn()} onCancel={vi.fn()} /></I18nProvider>);
+    expect(html).toContain('class="ae-foot ws-foot"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain("ae-cta");
+  });
+
 });

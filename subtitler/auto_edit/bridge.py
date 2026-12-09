@@ -31,7 +31,7 @@ from subtitler.editorial_project import (
 from subtitler.editorial_resume import inspect_editorial_resume
 from subtitler.editorial_test_pipeline import STAGES, completed_prefix, execute_stages
 from subtitler.errors import SubtitlerError
-from subtitler.ktm import convert_exo_file_to_ktm
+from subtitler.ktm import convert_exo_file_to_ktm, convert_exo_file_to_kup
 from subtitler.media_identity import fingerprint_source
 from subtitler.media_layout import GAMEPLAY_ASPECT, VideoGeometry, WideRecordingLayout, analyze_wide_recording
 
@@ -549,11 +549,18 @@ def _publish(root: Path, export: dict[str, Any], output: Path, *, paired: bool) 
         elif "narration" in source.stem:
             suffix = source.stem.removeprefix("canonical-")
             artifacts.append((source, output.with_name(f"{output.stem}-{suffix}.exo"), integrity))
-    ktm_path = convert_exo_file_to_ktm(artifacts[0][0], output.with_suffix(".ktm"))
-    # Publish the main EXO after its KTM and the narration handoffs.
+    source_exo = artifacts[0][0]
+    kup_path = convert_exo_file_to_kup(source_exo, output.with_suffix(".kup"))
+    ktm_path = convert_exo_file_to_ktm(source_exo, output.with_suffix(".ktm"))
+    # Publish the main EXO after its native exports and the narration handoffs.
     for source, destination, _ in reversed(artifacts):
         _atomic_copy(source, destination)
-    return dict(exo_path=str(output), ktm_path=str(ktm_path), narration_exo_paths=[str(row[1]) for row in artifacts[1:]])
+    return dict(
+        exo_path=str(output),
+        ktm_path=str(ktm_path),
+        kup_path=str(kup_path),
+        narration_exo_paths=[str(row[1]) for row in artifacts[1:]],
+    )
 
 
 def _run_pipeline(root: Path, project: dict[str, Any], output: Path) -> dict[str, Any]:
