@@ -10,7 +10,7 @@ from PIL import Image
 
 from subtitler.editorial_cut_benefit import FINAL_BENEFIT_POLICY
 
-ASSESSMENT_VERSION = 23
+ASSESSMENT_VERSION = 24
 
 
 def last_retained_frame_ms(t, rate=60):
@@ -127,7 +127,7 @@ def resolve_assessment(
         for row, result in zip(rows, value["joins"])
     ]
     for result, row in zip(output, rows):
-        if result.get("arrival_status") == "absent" and result.get("suggestion") == "crossfade":
+        if result.get("arrival_status") == "absent" and result.get("suggestion") in ("crossfade", "dip_to_black"):
             result["suggestion"] = "reconsider_endpoints"
         frames = {f["id"]: f["source_ms"] for f in row["frames"]}
         if actual_cut_only:
@@ -167,7 +167,7 @@ def resolve_assessment(
             option["source_ms"] = t
             if certify_options:
                 assessment = option.pop("join_assessment")
-                if assessment.get("arrival_status") == "absent" and assessment.get("suggestion") == "crossfade":
+                if assessment.get("arrival_status") == "absent" and assessment.get("suggestion") in ("crossfade", "dip_to_black"):
                     assessment["suggestion"] = "reconsider_endpoints"
                 # Only the transport adapter may create this source-bound proof.
                 # Missing near-edge evidence preserves the ordinary confirmation.
@@ -237,11 +237,21 @@ def _build_prompt(
         "dominant subject direction and action phase literally; camera/location changes do not create a match). "
         "Cite the accepted purpose and timing/movement in arrival_ja. Also verify the arrival event survives long "
         "enough rather than flashing before another skip. Otherwise set absent or uncertain.\n"
-        "4. Visual compatibility & suggestion: Distinguish distinct_scene from same_scene_compatible and "
-        "same_scene_mismatch literally (angle, position, facing, movement direction/phase). Suggest crossfade ONLY "
-        "when a short fade smooths a spatial/motion discontinuity while arrival_status is present and departure is "
-        "not abandoned—a fade cannot fix an absent arrival or abandoned action. Suggest reconsider_endpoints for "
-        "abandoned expectations, interrupted departures, or absent/empty arrivals (even if a fade is present). "
+        "4. Visual compatibility & transition suggestion: Distinguish distinct_scene from same_scene_compatible and "
+        "same_scene_mismatch literally (camera angle, subject position, facing, AND movement direction/gait phase). "
+        "Certify same_scene_compatible ONLY when framing/angle, subject pose/gait phase, and screen motion genuinely "
+        "match seamlessly (or identical UI/death-screen match cuts)—a shared rough movement direction with a camera "
+        "jump or gait-phase mismatch is same_scene_mismatch, NOT same_scene_compatible. Choose suggestion as:\n"
+        "- hard: true seamless match (same_scene_compatible), OR distinct_scene with an immediate punctual arrival "
+        "hook (commentary onset, immediate action, or clear new visual beat).\n"
+        "- crossfade: same_scene_mismatch near-misses (same area/subject where slight position, camera angle, or "
+        "gait-phase shifts would read as an accidental jump cut) while arrival_status is present and departure is "
+        "not abandoned—a short dissolve turns the near-miss into an intentional time-compression smooth.\n"
+        "- dip_to_black: distinct_scene cuts with a non-punctual arrival or a major time/location/chapter break "
+        "where a hard cut feels abrupt and a crossfade would create muddy double-exposure (while arrival_status is "
+        "present and departure is not abandoned).\n"
+        "- reconsider_endpoints: abandoned expectations, interrupted departures, or absent/empty arrivals (no "
+        "transition can fix an absent arrival or abandoned action). "
         "Do not flag taste-only refinements, invent motion matches, or invent unsampled times. Return Japanese findings."
     ]
     parts.append(FINAL_BENEFIT_POLICY + " Apply independently to every hypothetical option as well.")
@@ -574,7 +584,7 @@ def assess(
         departure_phase=dict(
             type="string", enum=["resolved_beat", "before_action", "interrupted_action", "routine_transit", "uncertain"]
         ),
-        suggestion=dict(type="string", enum=["hard", "crossfade", "reconsider_endpoints"]),
+        suggestion=dict(type="string", enum=["hard", "crossfade", "dip_to_black", "reconsider_endpoints"]),
         reason_ja=dict(type="string"),
         cut_benefit=obj(
             dict(

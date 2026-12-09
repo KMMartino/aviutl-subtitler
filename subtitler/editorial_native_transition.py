@@ -4,7 +4,19 @@ from __future__ import annotations
 import configparser
 
 
-def add_scene_change(text: str, sample: str, *, incoming_frame: int, duration_frames: int, media_layers: int = 4) -> str:
+NATIVE_TRANSITION_TYPES = {"crossfade": 0, "dip_to_black": 14}
+ADDED_TRANSITIONS = tuple(NATIVE_TRANSITION_TYPES)
+
+
+def add_scene_change(
+    text: str,
+    sample: str,
+    *,
+    incoming_frame: int,
+    duration_frames: int,
+    media_layers: int = 4,
+    transition_type: int | None = None,
+) -> str:
     """Media, audio and source timing stay byte-for-byte unchanged.
 
     A transition changes presentation only. It cannot validate an omission or
@@ -47,7 +59,11 @@ def add_scene_change(text: str, sample: str, *, incoming_frame: int, duration_fr
         raise ValueError('Text markers cannot occupy native transition media layers')
     # Copy the exact filter values; never reserialize the original EXO objects.
     filter_section = sections[0]
-    filter_text = '\n'.join(f'{key}={value}' for key, value in reference[filter_section].items())
+    items = [
+        (key, str(transition_type) if key == "type" and transition_type is not None else value)
+        for key, value in reference[filter_section].items()
+    ]
+    filter_text = '\n'.join(f'{key}={value}' for key, value in items)
     index = max(int(s) for s in original.sections() if s.isdecimal()) + 1
     return (text.rstrip() + f'\n[{index}]\nstart={incoming_frame}\n'
             f'end={incoming_frame+duration_frames-1}\nlayer={transition_layer}\n[{index}.0]\n{filter_text}\n')

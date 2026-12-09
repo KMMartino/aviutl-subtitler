@@ -162,3 +162,29 @@ class CombinedJoinReviewTests(unittest.TestCase):
             suggested_out_boundary_id=None, suggested_in_boundary_id='b-01',
         )
         self.assertTrue(_validate(sample, schema))
+
+    def test_compile_join_transitions_supports_dip_to_black_and_near_miss_motion_match(self):
+        from subtitler.editorial_native_transition import NATIVE_TRANSITION_TYPES, add_scene_change
+
+        plan = dict(sections=[
+            dict(start_ms=0, end_ms=2000, treatment='keep', relation='start', transition='hard', duration_frames=0),
+            dict(start_ms=4000, end_ms=6000, treatment='keep', relation='motion_match', transition='hard', duration_frames=0),
+            dict(start_ms=9000, end_ms=12000, treatment='keep', relation='after_cut', transition='hard', duration_frames=0),
+        ])
+        findings = [
+            dict(out_ms=2000, in_ms=4000, visual_relation='same_scene_mismatch', suggestion='crossfade'),
+            dict(out_ms=6000, in_ms=9000, visual_relation='distinct_scene', suggestion='dip_to_black'),
+        ]
+        compiled = compile_join_transitions(plan, findings, fade_frames=30)
+        self.assertEqual(compiled['sections'][1]['transition'], 'crossfade')
+        self.assertEqual(compiled['sections'][1]['relation'], 'after_cut')
+        self.assertEqual(compiled['sections'][1]['duration_frames'], 30)
+        self.assertEqual(compiled['sections'][2]['transition'], 'dip_to_black')
+        self.assertEqual(compiled['sections'][2]['duration_frames'], 30)
+        self.assertEqual(NATIVE_TRANSITION_TYPES, {'crossfade': 0, 'dip_to_black': 14})
+
+        # Verify add_scene_change writes type=14 cleanly for dip_to_black
+        sample_exo = '[0]\nstart=1\nend=60\nlayer=1\n[0.0]\n_name=動画ファイル\n[1]\nstart=1\nend=60\nlayer=2\n[1.0]\n_name=音声ファイル\n[2]\nstart=61\nend=120\nlayer=1\n[2.0]\n_name=動画ファイル\n[3]\nstart=61\nend=120\nlayer=2\n[3.0]\n_name=音声ファイル\n'
+        ref = '[9]\nstart=1\nend=30\nlayer=3\n[9.0]\n_name=シーンチェンジ\n調整=0.00\ntype=0\n'
+        out = add_scene_change(sample_exo, ref, incoming_frame=61, duration_frames=30, media_layers=2, transition_type=14)
+        self.assertIn('type=14', out)

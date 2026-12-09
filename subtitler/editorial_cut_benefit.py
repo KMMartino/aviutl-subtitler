@@ -124,20 +124,29 @@ def refinement_points(packet: dict[str, Any], *, maximum: int = 8) -> list[int]:
 
 def compile_join_transitions(plan: dict[str, Any], findings: list[dict[str, Any]], *,
                              fade_frames: int = 30) -> dict[str, Any]:
-    """Compile an analyzer-selected fade; preserve selection, motion matches and timing."""
+    """Compile an analyzer-selected fade or dip-to-black; preserve timing and true motion matches."""
     output = deepcopy(plan)
     lookup = {(f['out_ms'], f['in_ms']): f for f in findings}
     retained = [s for s in output['sections'] if s['treatment'] != 'remove']
     for left, right in zip(retained, retained[1:]):
-        if left['end_ms'] == right['start_ms'] or right['relation'] == 'motion_match':
+        if left['end_ms'] == right['start_ms']:
             continue
         finding = lookup.get((left['end_ms'], right['start_ms']))
-        if finding and finding['suggestion'] == 'crossfade' and right['transition'] == 'hard':
-            # Native EXO transition runs on incoming media; leave readable source handles.
-            available = int((right['end_ms']-right['start_ms']) * 60 / 1000)
-            if available > fade_frames + 1:
-                right['transition'] = 'crossfade'
-                right['duration_frames'] = fade_frames
+        if not finding or right['transition'] != 'hard':
+            continue
+        suggestion = finding['suggestion']
+        if suggestion not in ('crossfade', 'dip_to_black'):
+            continue
+        # Preserve certified hard motion_match cuts unless Luna explicitly found a near-miss mismatch.
+        if right['relation'] == 'motion_match':
+            if suggestion != 'crossfade' or finding.get('visual_relation') != 'same_scene_mismatch':
+                continue
+            right['relation'] = 'after_cut'
+        # Native EXO transition runs on incoming media; leave readable source handles.
+        available = int((right['end_ms']-right['start_ms']) * 60 / 1000)
+        if available > fade_frames + 1:
+            right['transition'] = suggestion
+            right['duration_frames'] = fade_frames
     return output
 
 

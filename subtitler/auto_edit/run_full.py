@@ -1699,7 +1699,7 @@ def export(plans, speech):
         )
         if fade_range := join.fade_output_range:
             first, last = fade_range
-            transitions.append((first, last - first + 1))
+            transitions.append((first, last - first + 1, join.right.section["transition"]))
     for clip in clips:
         s = clip.section
         a, b = s["start_ms"], s["end_ms"]
@@ -1787,11 +1787,18 @@ def export(plans, speech):
     )
     has_overlay = has_facecam()
     if transitions:
+        from subtitler.editorial_native_transition import NATIVE_TRANSITION_TYPES
+
         text = path.read_text(encoding="cp932")
         ref = review_media.CROSSFADE.read_text(encoding="cp932")
-        for frame_index, count in transitions:
+        for frame_index, count, transition_kind in transitions:
             text = add_scene_change(
-                text, ref, incoming_frame=frame_index, duration_frames=count, media_layers=4 if has_overlay else 2
+                text,
+                ref,
+                incoming_frame=frame_index,
+                duration_frames=count,
+                media_layers=4 if has_overlay else 2,
+                transition_type=NATIVE_TRANSITION_TYPES[transition_kind],
             )
         write_exo(path, text)
     integrity = verify(path, paired=has_overlay)

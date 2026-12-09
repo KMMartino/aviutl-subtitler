@@ -183,9 +183,9 @@ def validate_local_plan(value: dict[str, Any], packet: dict[str, Any]) -> dict[s
         if previous_end is None or previous_end == section["start_ms"]:
             if section["transition"] != "hard" or section["duration_frames"] != 0:
                 transition_errors.append(f"{section['start_id']}: No added transition without a real presentation discontinuity; use hard and duration_frames=0")
-        elif section["transition"] == "crossfade":
+        elif section["transition"] in ("crossfade", "dip_to_black"):
             if not 1 <= section["duration_frames"] <= 120:
-                transition_errors.append(f"{section['start_id']}: Crossfade duration outside native contract")
+                transition_errors.append(f"{section['start_id']}: Transition duration outside native contract")
         elif section["transition"] != "hard" or section["duration_frames"] != 0:
             transition_errors.append(f"{section['start_id']}: Hard cut cannot carry crossfade duration; duration_frames must be 0")
         if section["relation"] == "motion_match" and section["transition"] != "hard":

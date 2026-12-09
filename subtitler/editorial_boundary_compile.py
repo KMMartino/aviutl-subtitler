@@ -40,7 +40,7 @@ class ExportJoin:
 
     @property
     def fade_output_range(self) -> tuple[int, int] | None:
-        if self.right.section['transition'] != 'crossfade':
+        if self.right.section['transition'] not in ('crossfade', 'dip_to_black'):
             return None
         start = self.right.first_output_frame
         return start, start + self.right.section['duration_frames'] - 1
@@ -52,15 +52,21 @@ class ExportJoin:
             incoming_treatment=self.right.section['treatment'], reviewed_selection=self.review_selection)
 
     def witness(self) -> Json:
-        return dict(self.review_binding(), duration_frames=self.right.section['duration_frames'])
+        return dict(
+            self.review_binding(),
+            transition=self.right.section['transition'],
+            duration_frames=self.right.section['duration_frames'],
+        )
 
     def witness_from_review(self, finding: Json) -> Json:
+        transition = self.right.section['transition']
         if (finding.get('export_review') != self.review_binding()
                 or (finding.get('out_ms'), finding.get('in_ms')) != self.edges
-                or finding.get('suggestion') != 'crossfade'
+                or finding.get('suggestion') != transition
+                or transition not in ('crossfade', 'dip_to_black')
                 or finding.get('arrival_status') != 'present'
                 or finding.get('approved_fade_frames') != self.right.section['duration_frames']):
-            raise ValueError(f'Crossfade has no matching source review for owners {self.owners} at {self.edges}ms')
+            raise ValueError(f'Transition has no matching source review for owners {self.owners} at {self.edges}ms')
         return self.witness()
 
 
@@ -121,9 +127,9 @@ def project_export(owners: list[Owner], *, rate: int = 60) -> tuple[list[ExportC
                                                     treatment=row['treatment'])))
             joins.append(join)
         transition, frames = row.get('transition', 'hard'), row.get('duration_frames', 0)
-        if transition == 'crossfade':
+        if transition in ('crossfade', 'dip_to_black'):
             if not gap or type(frames) is not int or not 1 <= frames <= joins[-1].usable_fade_frames:
-                raise ValueError(f'Crossfade at {start}ms has no exportable splice or exceeds incoming frames')
+                raise ValueError(f'Transition at {start}ms has no exportable splice or exceeds incoming frames')
         elif transition != 'hard' or frames != 0:
             raise ValueError(f'Invalid incoming export presentation at {start}ms')
         clips.append(clip)
@@ -141,7 +147,7 @@ def assert_export_fade_witness(join: ExportJoin, packet: Json) -> None:
 def assert_export_fades(owners: list[Owner], joins: list[ExportJoin]) -> None:
     packets = {i: packet for i, _, packet in owners}
     for join in joins:
-        if join.owners[0] != join.owners[1] and join.right.section['transition'] == 'crossfade':
+        if join.owners[0] != join.owners[1] and join.right.section['transition'] in ('crossfade', 'dip_to_black'):
             assert_export_fade_witness(join, packets[join.owners[1]])
 
 
@@ -153,7 +159,7 @@ def joins(plan: Json) -> list[tuple[Json, Json]]:
 def clear_join(finding: Json) -> bool:
     return (finding.get('departure_phase') in ('resolved_beat', 'before_action', 'routine_transit')
             and finding.get('arrival_status') == 'present'
-            and finding.get('suggestion') in ('hard', 'crossfade'))
+            and finding.get('suggestion') in ('hard', 'crossfade', 'dip_to_black'))
 
 
 def departure_failed(finding: Json) -> bool:

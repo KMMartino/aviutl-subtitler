@@ -81,7 +81,7 @@ def conversation_schema(plan_schema: Json, review_schema: Json, *, verification:
         hard, fade = deepcopy(section), deepcopy(section)
         hard['properties']['transition'] = {'type': 'string', 'enum': ['hard']}
         hard['properties']['duration_frames'] = {'type': 'integer', 'enum': [0]}
-        fade['properties']['transition'] = {'type': 'string', 'enum': ['crossfade']}
+        fade['properties']['transition'] = {'type': 'string', 'enum': ['crossfade', 'dip_to_black']}
         fade['properties']['duration_frames'] = {'type': 'integer', 'minimum': 1, 'maximum': 120}
         relation = fade['properties']['relation']
         if 'enum' in relation:

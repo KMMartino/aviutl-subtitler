@@ -157,7 +157,8 @@ def apply_cross_owner_transitions(owners, joins, *, fade_frames=CROSS_OWNER_FADE
         if left.get("owner") == right.get("owner") or left["end_ms"] == right["start_ms"]:
             continue
         finding = join.get("assembled_motion_finding")
-        if not finding or finding.get("suggestion") != "crossfade" or finding.get("arrival_status") != "present":
+        suggestion = finding.get("suggestion") if finding else None
+        if not finding or suggestion not in ("crossfade", "dip_to_black") or finding.get("arrival_status") != "present":
             continue
         owner_index = int(right["owner"])
         plan = owner_plans.get(owner_index)
@@ -175,12 +176,16 @@ def apply_cross_owner_transitions(owners, joins, *, fade_frames=CROSS_OWNER_FADE
         )
         if section is None:
             continue
-        if section.get("relation") == "motion_match" or section.get("transition") != "hard":
+        if section.get("transition") != "hard":
             continue
+        if section.get("relation") == "motion_match":
+            if suggestion != "crossfade" or finding.get("visual_relation") != "same_scene_mismatch":
+                continue
+            section["relation"] = "after_cut"
         exact = export_joins.get(((int(left["owner"]), owner_index), (left["end_ms"], right["start_ms"])))
         if exact is None or not 1 <= fade_frames <= exact.usable_fade_frames:
             continue
-        section["transition"] = "crossfade"
+        section["transition"] = suggestion
         section["duration_frames"] = fade_frames
         updated[owner_index] = plan
         applied.append(
@@ -190,6 +195,7 @@ def apply_cross_owner_transitions(owners, joins, *, fade_frames=CROSS_OWNER_FADE
                 owner=owner_index,
                 out_ms=left["end_ms"],
                 in_ms=right["start_ms"],
+                transition=suggestion,
                 duration_frames=fade_frames,
             )
         )
@@ -242,7 +248,11 @@ def inspect(run, owners, joins, folder, *, assess=None, assessment_version=None,
 
         def stamp(finding):
             stamped = dict(finding, join_id=join["id"], export_review=binding)
-            if binding is not None and finding.get("suggestion") == "crossfade" and finding.get("arrival_status") == "present":
+            if (
+                binding is not None
+                and finding.get("suggestion") in ("crossfade", "dip_to_black")
+                and finding.get("arrival_status") == "present"
+            ):
                 stamped["approved_fade_frames"] = CROSS_OWNER_FADE_FRAMES
             if "join_key" in join:
                 stamped["join_key"] = join["join_key"]
