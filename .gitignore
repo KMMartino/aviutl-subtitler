@@ -29,6 +29,7 @@ AI_MODEL_USAGE.md
 # Generated subtitle outputs
 *.exo
 !tests/fixtures/cut-video-example-minimal.exo
+!subtitler/auto_edit/assets/crossfade.exo
 *.srt
 *.vtt
 *.profile.csv

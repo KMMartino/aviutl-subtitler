@@ -20,7 +20,7 @@ from subtitler.exo import write_exo
 
 class AutoEditBridgeTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.game = self.root / "game.mkv"
         self.facecam = self.root / "camera.mkv"
         self.game.write_bytes(b"game footage")

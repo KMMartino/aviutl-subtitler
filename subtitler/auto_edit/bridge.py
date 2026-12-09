@@ -539,7 +539,7 @@ def _publish(root: Path, export: dict[str, Any], output: Path, *, paired: bool) 
     artifacts: list[tuple[Path, Path, dict[str, Any]]] = []
     for entry in [whole, *export["focused"]]:
         source = Path(entry["artifact"]).resolve()
-        if not source.is_relative_to(root / "reviews"):
+        if not source.is_relative_to((root / "reviews").resolve()):
             raise SubtitlerError("Export receipt points outside its workspace.")
         integrity = verify(source, paired=paired)
         if entry["integrity"]["sha256"] != integrity["sha256"]:
