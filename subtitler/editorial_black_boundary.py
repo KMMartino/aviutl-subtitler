@@ -11,6 +11,24 @@ def is_dark_frame(metric: dict[str, Any]) -> bool:
     return bool(metric['rgb_mean'] <= 5 and metric['rgb_p99'] <= 8)
 
 
+def retry_black_plateaus(metrics: list[dict[str, Any]], rate: int) -> list[tuple[float, float]]:
+    """Locate bounded native black runs, bracketed by visible frames."""
+    frames = [m['source_frame'] for m in metrics]
+    if frames and frames != list(range(frames[0], frames[0] + len(frames))):
+        raise ValueError('Retry transition requires consecutive native frames')
+    runs = []
+    first = None
+    for i, metric in enumerate(metrics):
+        if is_dark_frame(metric):
+            if first is None:
+                first = i
+        elif first is not None:
+            if first > 0 and i - first >= 3:
+                runs.append((_native_boundary(frames[first], rate), _native_boundary(frames[i], rate)))
+            first = None
+    return runs
+
+
 def analyze_arrival_black_lead(
     metrics: list[dict[str, Any]],
     start_ms: float,
@@ -131,12 +149,16 @@ def darkest_endpoint(metrics: list[dict[str, Any]], end_ms: float, rate: int) ->
     if darkest['rgb_mean'] > 5 or darkest['rgb_p99'] > 8:
         return None
     end_frame = darkest['source_frame'] + 1
-    endpoint = end_frame * 1000 / rate
+    return dict(darkest, end_ms=_native_boundary(end_frame, rate))
+
+
+def _native_boundary(frame: int, rate: int) -> float:
+    endpoint = frame * 1000 / rate
     # The EXO writer floors seconds*fps. Avoid losing one native frame through
     # floating-point division at otherwise exact frame-grid endpoints.
-    while int(endpoint / 1000 * rate) < end_frame:
+    while int(endpoint / 1000 * rate) < frame:
         endpoint = math.nextafter(endpoint, math.inf)
-    return dict(darkest, end_ms=endpoint)
+    return endpoint
 
 
 def refine_arrival_black(
@@ -267,20 +289,33 @@ def refine_arrival_black(
 
 def refine_plan(packet: dict[str, Any], plan: dict[str, Any], measure: Callable,
                 validate: Callable) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
-    """Dispatch only explicit native_black intent; preserve selection and arrival."""
+    """Honor explicit black placement and remove verified retry loading tails."""
     material, result = deepcopy(packet), deepcopy(plan)
     reports = []
     rate = material.get('export_rate', 60)
     for index, section in enumerate(result['sections'][:-1]):
-        if section['treatment'] != 'keep' or section.get('end_placement') != 'native_black':
+        if section['treatment'] != 'keep':
             continue
         gap = result['sections'][index + 1]
         if gap['treatment'] != 'remove' or gap['start_ms'] != section['end_ms']:
             continue
         before = section['end_ms']
-        metrics = measure(before, section['start_ms'], gap['end_ms'], rate)
-        choice = darkest_endpoint(metrics, before, rate)
-        report = dict(original_end_ms=before, intent='native_black', measurements=metrics)
+        retry = next(
+            (g for g in material.get('protected_visual_transitions', [])
+             if g.get('timing_basis') == 'retry_departure_to_native_black'
+             and g['end_ms'] <= before < g['resumed_ms']),
+            None,
+        )
+        if retry is not None:
+            after = retry['end_ms']
+            choice = dict(end_ms=after, source_frame=time_to_frame(after / 1000, rate) - 1)
+            report = dict(original_end_ms=before, intent='remove_retry_loading', evidence=retry)
+        elif section.get('end_placement') == 'native_black':
+            metrics = measure(before, section['start_ms'], gap['end_ms'], rate)
+            choice = darkest_endpoint(metrics, before, rate)
+            report = dict(original_end_ms=before, intent='native_black', measurements=metrics)
+        else:
+            continue
         reports.append(report)
         if choice is None:
             report.update(status='unresolved', reason='No black frame in the requested neighborhood')
@@ -294,7 +329,7 @@ def refine_plan(packet: dict[str, Any], plan: dict[str, Any], measure: Callable,
             report.update(status='unresolved', reason='Black endpoint outside the selected passage/gap')
             continue
         lo, hi = sorted((before, after))
-        guards = [g for key in ('protected_audio', 'voice_cut_envelopes', 'protected_game_dialogue',
+        guards = [g for key in ('protected_audio', 'voice_cut_envelopes', 'protected_game_dialogue', 'optional_game_dialogue',
                                'protected_visual_transitions') for g in material.get(key, [])]
         if any(g['start_ms'] < hi and g['end_ms'] > lo for g in guards):
             report.update(status='unresolved', reason='Timing adjustment crosses existing protected evidence')
@@ -305,7 +340,7 @@ def refine_plan(packet: dict[str, Any], plan: dict[str, Any], measure: Callable,
         identity = existing or identity
         if existing is None:
             updated_packet['boundaries'].append(dict(id=identity, source_ms=after,
-                timing_basis='exclusive_end_after_native_black_frame'))
+                timing_basis=(retry['timing_basis'] if retry else 'exclusive_end_after_native_black_frame')))
             updated_packet['boundaries'].sort(key=lambda b: b['source_ms'])
         updated_plan['sections'][index].update(end_id=identity, end_ms=after)
         updated_plan['sections'][index + 1].update(start_id=identity, start_ms=after)

@@ -5,6 +5,9 @@ from copy import deepcopy
 import hashlib
 import json
 
+import numpy as np
+from PIL import Image
+
 from subtitler.editorial_cut_benefit import FINAL_BENEFIT_POLICY
 
 ASSESSMENT_VERSION = 23
@@ -24,6 +27,84 @@ def _frame_retained(source_ms, sections, rate=60):
     return any(
         time_to_frame(s["start_ms"] / 1000.0, rate) <= f < time_to_frame(s["end_ms"] / 1000.0, rate) for s in sections
     )
+
+
+def _burst_onset(frames, stamps, *, idle_steps):
+    """Find a sustained rise in broad central image motion on the 125ms grid."""
+    if any(t not in frames for t in stamps):
+        return None
+    samples = []
+    try:
+        for t in stamps:
+            with Image.open(frames[t]["path"]) as image:
+                sample = image.convert("L").resize((160, 90), Image.Resampling.BOX)
+                samples.append(np.asarray(sample, dtype=np.float32)[18:76, 32:128])
+    except OSError:
+        return None
+    differences = [np.abs(b - a) for a, b in zip(samples, samples[1:])]
+    activity = [(float(d.mean()), float((d >= 12).mean())) for d in differences]
+    idle = [mean <= 6 and area < 0.15 for mean, area in activity]
+    moving = [mean >= 8 and 0.20 <= area <= 0.65 for mean, area in activity]
+    for i in range(idle_steps, len(moving) - 1):
+        if all(idle[:idle_steps]) and all(moving[i:]) and not any(moving[:i]):
+            return stamps[i + 1]
+    return None
+
+
+def paired_onset_candidates(frames, left, right, packet):
+    """Offer a bounded set of speech-safe trims when both sides replay an onset."""
+    ownership = packet.get("motion_endpoint_ownership")
+    if not ownership:
+        return None
+    out_ms, in_ms = left["end_ms"], right["start_ms"]
+    left_stamps = list(range(round(out_ms) - 750, round(out_ms), 125))
+    right_stamps = list(range(round(in_ms), round(in_ms) + 626, 125))
+    if left_stamps[0] < left["start_ms"] or right_stamps[-1] >= right["end_ms"]:
+        return None
+    from subtitler.exo import time_to_frame
+
+    by_time = {f["source_ms"]: f for f in frames if f["retained"]}
+    departure = _burst_onset(by_time, left_stamps, idle_steps=1)
+    arrival = _burst_onset(by_time, right_stamps, idle_steps=2)
+    if departure is None or arrival is None:
+        return None
+    rate = packet.get("export_rate", 60)
+    guards = [
+        g
+        for key in ("protected_audio", "voice_cut_envelopes", "protected_game_dialogue",
+                    "optional_game_dialogue", "protected_visual_transitions")
+        for g in packet.get(key, [])
+    ]
+
+    def legal(start, end):
+        return start == end or not any(
+            g["start_ms"] < end and g["end_ms"] > start
+            or g.get("open_start") and g["start_ms"] == start
+            or g.get("open_end") and g["end_ms"] == end
+            for g in guards
+        )
+
+    def frame_pair(out, entry):
+        return time_to_frame(out / 1000, rate), time_to_frame(entry / 1000, rate)
+
+    used = {frame_pair(out_ms, in_ms)}
+    pairs = []
+    for offset in (0, 125, 250):
+        out = out_ms if ownership["lock_out"] else min(out_ms, departure + offset)
+        # The first sustained changed sample brackets onset with the preceding frame.
+        entry = in_ms if ownership["lock_in"] else arrival - 125 + offset
+        if not (ownership["out_floor"] < out <= out_ms and in_ms <= entry < ownership["in_ceiling"]):
+            continue
+        if not legal(out, out_ms) or not legal(in_ms, entry):
+            continue
+        native_pair = frame_pair(out, entry)
+        if native_pair in used:
+            continue
+        used.add(native_pair)
+        pairs.append(dict(id=f"onset-pair-{len(pairs) + 1}", out_ms=out, in_ms=entry))
+    if len(pairs) < 2:
+        return None
+    return dict(departure_onset_ms=departure, arrival_onset_ms=arrival, pairs=pairs)
 
 
 def resolve_assessment(
@@ -57,6 +138,15 @@ def resolve_assessment(
             if not any(frames[f] < t for f in refs) or not any(frames[f] >= t for f in refs):
                 raise ValueError("Actual-cut assessment needs evidence before and after out_ms")
             result.setdefault("boundary_options", [])
+            onset = row.get("paired_onsets")
+            if onset is not None:
+                selected_id = result.pop("preferred_onset_pair_id")
+                alternate = next((p for p in onset["pairs"] if p["id"] == selected_id), None)
+                if selected_id != "current" and alternate is None:
+                    raise ValueError("Motion review selected an endpoint pair owned by another join")
+                result["paired_onsets"] = dict(
+                    onset, preferred_pair=alternate, comparison_ja=result.pop("onset_comparison_ja")
+                )
             continue
         expected = {b["id"]: b for b in row["boundary_candidates"]}
         options = result["boundary_options"]
@@ -316,6 +406,8 @@ def assess(
         cache_contract["required_witnesses"] = "outgoing_frame_lookahead_and_retained_arrival"
     if arrival_burst:
         cache_contract["verified_menu_arrival_burst"] = True
+    if packet.get("motion_endpoint_ownership"):
+        cache_contract["motion_endpoint_ownership"] = packet["motion_endpoint_ownership"]
     key = hashlib.sha256(json.dumps(cache_contract, sort_keys=True).encode()).hexdigest()[:16]
     target = folder / key
     if review_requests is None and (target / "validated.json").exists():
@@ -422,6 +514,7 @@ def assess(
         with ThreadPoolExecutor(max_workers=2) as pool:
             raw_frames = list(pool.map(lambda t: run.frame(t, prefix="join-motion-frames"), stamps))
         frames = [dict(f, retained=_frame_retained(f["source_ms"], [left, right], rate)) for f in raw_frames]
+        onset = paired_onset_candidates(frames, left, right, packet) if actual_cut_only else None
         rows.append(
             dict(
                 join_id=f"join-{i}",
@@ -460,6 +553,8 @@ def assess(
                 ],
             )
         )
+        if onset is not None:
+            rows[-1]["paired_onsets"] = onset
         images.extend(f["path"] for f in frames)
 
     def obj(props):
@@ -488,8 +583,13 @@ def assess(
             )
         ),
     )
+    onset_ids = []
     if actual_cut_only:
         item_props["evidence_frame_ids"] = dict(type="array", minItems=2, items=dict(type="string", enum=all_frame_ids))
+        onset_ids = sorted({p["id"] for r in rows for p in r.get("paired_onsets", {}).get("pairs", [])})
+        if onset_ids:
+            item_props["preferred_onset_pair_id"] = dict(type="string", enum=["current", *onset_ids])
+            item_props["onset_comparison_ja"] = dict(type="string")
     else:
         item_props["boundary_options"] = dict(
             type="array",
@@ -547,6 +647,15 @@ def assess(
         job["prompt"] = (
             "Cite the exact last retained outgoing frame, one outgoing lookahead within "
             "750ms, and a retained arrival frame. Assess the supplied pair from source evidence.\n" + job["prompt"]
+        )
+    if actual_cut_only and onset_ids:
+        job["prompt"] = (
+            "For paired_onsets, the coarse pixel burst only flags two possible motion starts. Verify the player "
+            "locomotion visually. Compare the actual splice with each supplied speech-safe endpoint pair. "
+            "Select one only if a phase match or clean post-interaction exit fixes a noticeable repeat "
+            "or disruption while preserving the meaningful beat. Otherwise select current. "
+            "Explain the comparison in onset_comparison_ja. "
+            "Judge the existing splice independently in the ordinary finding fields.\n" + job["prompt"]
         )
 
     def submit(current, destination):

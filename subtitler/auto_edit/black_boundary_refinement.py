@@ -1,4 +1,4 @@
-"""Measure native gameplay pixels for explicitly requested black-frame placement."""
+"""Measure native gameplay pixels for black-frame placement and retry detection."""
 
 from pathlib import Path
 import subprocess
@@ -11,6 +11,7 @@ from subtitler.editorial_black_boundary import (
     is_dark_frame,
     refine_arrival_black,
     refine_plan,
+    retry_black_plateaus,
 )
 from subtitler.exo import time_to_frame
 
@@ -55,6 +56,13 @@ def measure(run, end_ms, lo, hi, rate):
     first = max(int(lo / 1000 * rate), center - 12, 0)
     stop = min(int(hi / 1000 * rate), center + 13)
     return _decode_central_metrics(run, first, stop - first, rate)
+
+
+def measure_retry(run, start_ms, end_ms, rate):
+    """Scan just the coarse reset bracket for its first native black frames."""
+    first = max(0, time_to_frame(start_ms / 1000, rate) - 1)
+    stop = time_to_frame(end_ms / 1000, rate)
+    return retry_black_plateaus(_decode_central_metrics(run, first, stop - first, rate), rate)
 
 
 def measure_arrival(run, start_ms, end_ms, rate, *, max_ms=6000):

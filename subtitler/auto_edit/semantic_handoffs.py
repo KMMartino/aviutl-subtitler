@@ -242,9 +242,10 @@ def audit_timing(speech, batch):
 
 def material_motion_dimensions(join):
     motion = join.get("assembled_motion_finding") or {}
+    dimensions = onset_repair_dimensions(motion)
     if (motion.get("cut_benefit") or {}).get("decision") != "needs_editor":
-        return set()
-    return {
+        return dimensions
+    return dimensions | {
         dimension
         for dimension, defect in (
             ("visual_departure", motion.get("departure_phase") == "interrupted_action"),
@@ -252,6 +253,44 @@ def material_motion_dimensions(join):
         )
         if defect
     }
+
+
+def onset_repair_dimensions(motion):
+    paired = motion.get("paired_onsets") or {}
+    preferred = paired.get("preferred_pair")
+    if not preferred:
+        return set()
+    return {
+        dimension
+        for dimension, key in (("visual_departure", "out_ms"), ("visual_arrival", "in_ms"))
+        if preferred[key] != motion[key]
+    }
+
+
+def seed_motion_repair_boundaries(packet, index, findings):
+    """Bind reviewed alternate endpoints to the owner schemas used for repair."""
+    if not any(onset_repair_dimensions(row["join"].get("assembled_motion_finding") or {}) for row in findings):
+        return
+    available = {row["source_ms"] for row in packet["boundaries"]}
+    lo, hi = packet["scope_ms"]
+    for finding in findings:
+        join = finding["join"]
+        motion = join.get("assembled_motion_finding") or {}
+        paired = motion.get("paired_onsets") or {}
+        if not paired.get("preferred_pair"):
+            continue
+        for side, key in (("left", "out_ms"), ("right", "in_ms")):
+            if int(join[side]["owner"]) != index:
+                continue
+            for candidate in paired["pairs"]:
+                stamp = candidate[key]
+                if not lo < stamp < hi or stamp in available or stamp == motion[key]:
+                    continue
+                packet["boundaries"].append(
+                    dict(id=f"motion-onset-{stamp}", source_ms=stamp, timing_basis="reviewed_motion_onset")
+                )
+                available.add(stamp)
+    packet["boundaries"].sort(key=lambda row: row["source_ms"])
 
 
 def motion_edge_stamps(join, dimension):
@@ -534,6 +573,12 @@ def audit_job(run, speech, batch, *, operation, review_scope=None, prior_finding
             "Use Japanese.\n"
         )
         + confirmation_instruction
+        + (
+            "\nWhen paired_onsets has a preferred_pair, explicitly adjudicate whether the retained sides repeat "
+            "a locomotion start and whether the suggested splice preserves the beat.\n"
+            if any(onset_repair_dimensions(j.get("assembled_motion_finding") or {}) for j in batch)
+            else ""
+        )
         + VIEWER_COMPLETION_POLICY
         + "\n"
         + json.dumps(run.editorial_payload(payload_body), ensure_ascii=False),
@@ -1314,6 +1359,7 @@ def finish_repair_round(run, iteration, target, state, current):
                     raise ValueError("Frozen hydrated semantic repair evidence changed")
                 if index not in owner_changed:
                     snapshots[index] = pair
+            seed_motion_repair_boundaries(snapshots[index]["packet"], index, findings)
             snapshots[index]["packet"].update(cross_owner_semantic_findings=findings, review_scope=spec["review_scope"])
         pins = outer_fence(live, group, findings)
         neighbors.update(snapshots)
@@ -1564,8 +1610,7 @@ def main(run, iteration):
             finish_fades(run.ROOT, state_path, state)
         if state.get("phase") == "repairing":
             finish_repair_round(run, iteration, target, state, current)
-    # Some departures become real cuts only after neighboring owners have been
-    # selected. Refine their explicit placement intent before binding the audit.
+    # Refine measured departures before binding the assembled audit.
     from .black_boundary_refinement import apply as place_black
 
     for index, plan, packet in current() if not state_path.exists() else []:
@@ -1720,11 +1765,13 @@ def main(run, iteration):
         prior_visual = [dict(issue, join_id=j["id"]) for j in pending for issue in last_visual.get(j["join_key"], [])]
         for join in pending:
             motion = join.get("assembled_motion_finding", {})
+            onset_dimensions = onset_repair_dimensions(motion)
             for dimension, interrupted, description in [
                 ("visual_departure", motion.get("departure_phase") == "interrupted_action", "departure_ja"),
                 ("visual_arrival", motion.get("arrival_status") == "absent", "arrival_ja"),
             ]:
-                if interrupted and not any(
+                onset = dimension in onset_dimensions
+                if (interrupted or onset) and not any(
                     r["join_id"] == join["id"] and r["defect_dimension"] == dimension for r in prior_visual
                 ):
                     prior_visual.append(
@@ -1735,7 +1782,10 @@ def main(run, iteration):
                             category="join_quality",
                             severity="advisory",
                             defect_dimension=dimension,
-                            description_ja=motion.get(description) or motion.get("reason_ja", ""),
+                            description_ja=(
+                                motion["paired_onsets"]["comparison_ja"]
+                                if onset else motion.get(description) or motion.get("reason_ja", "")
+                            ),
                         )
                     )
         with ThreadPoolExecutor(max_workers=SOL_WORKERS) as pool:
@@ -1914,6 +1964,7 @@ def main(run, iteration):
                         index, snapshots[index], folder=folder / "hydration" / f"{index:03}"
                     )
                     hydrated[index] = snapshots[index] = dict(plan=item["draft"], packet=item["packet"])
+                seed_motion_repair_boundaries(snapshots[index]["packet"], index, relevant)
             properties = {f"owner_{index:03}": iteration.schema_for(snapshots[index]["packet"]) for index in group}
             joint_schema = dict(
                 type="object", properties=properties, required=list(properties), additionalProperties=False
@@ -1960,6 +2011,12 @@ def main(run, iteration):
                 "as well; do not end on a dependent fragment. A short original reset cue can establish the new attempt "
                 "without administrative waiting. Your unit ownership remains fixed. If a necessary cut needs unavailable "
                 "lexical/visual evidence, return a bounded missing_context request instead of inventing it.\n"
+                + (
+                    "When repairing paired_onsets, prefer the motion review's preferred_pair if both endpoints "
+                    "preserve speech and the selected beat. Treat the pair as one splice when changing both sides.\n"
+                    if any(onset_repair_dimensions(r["join"].get("assembled_motion_finding") or {}) for r in relevant)
+                    else ""
+                )
                 + (
                     "This is a join-quality repair. Change presentation only inside editable_ranges_by_owner. "
                     "All other footage remains available as read-only context.\n"

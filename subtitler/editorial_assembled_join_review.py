@@ -214,12 +214,27 @@ def inspect(run, owners, joins, folder, *, assess=None, assessment_version=None,
     from .editorial_boundary_compile import project_export
     _, projected = project_export(owners)
     export_joins = {(join.owners, join.edges): join for join in projected}
+    owner_packets = {i: packet for i, _, packet in owners}
+
+    def locked(packet):
+        route = packet.get("treatment_route")
+        name = route.get("route") if isinstance(route, dict) else route
+        return name == "cutscene" or bool(packet.get("keep_whole") and not packet.get("retry_decisions"))
 
     def one(join):
         expected = (join["left"]["end_ms"], join["right"]["start_ms"])
         owner_pair = (int(join["left"]["owner"]), int(join["right"]["owner"]))
         export_join = export_joins.get((owner_pair, expected))
         packet, plan = cross_owner_packet(owners, join, export_join=export_join)
+        left, right = join["left"], join["right"]
+        if (model, reasoning_effort) == ("gpt-6-luna", "high") and left["treatment"] == right["treatment"] == "keep":
+            outgoing, incoming = (owner_packets[i] for i in owner_pair)
+            packet["motion_endpoint_ownership"] = dict(
+                out_floor=max(left["start_ms"], outgoing["scope_ms"][0]),
+                in_ceiling=min(right["end_ms"], incoming["scope_ms"][1]),
+                lock_out=locked(outgoing),
+                lock_in=locked(incoming),
+            )
         dialogue = cut_safe_dialogue_guards(packet)
         for point in expected:
             assert_game_dialogue_boundary(point, dialogue)

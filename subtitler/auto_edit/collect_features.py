@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+import re
 import subprocess
 from .preflight import ffmpeg_binary, native_audio_endpoint
 import time
@@ -38,6 +39,7 @@ from subtitler.analysis_decisions import (
     SUBTITLE_GROUP_SIZE,
 )
 from .run_full import DECISION_MODEL, classify
+from .black_boundary_refinement import measure_retry
 from subtitler.editorial_canonical_profile import DECISION_WORKERS, DIALOGUE_SCAN_VERSION, DIALOGUE_RELEVANCE_VERSION
 
 
@@ -345,6 +347,69 @@ def vocals(speech, probe_scope=None, *, legacy_probe_alias=True):
     return rows
 
 
+_RETRY_DISPLAY = re.compile(
+    r"\byou (?:are dead|died)\b|\bgame over\b|\b(?:death|retry) (?:screen|menu)\b"
+    r"|死亡(?:画面|表示|メニュー)|リトライ(?:画面|メニュー)|前回の続きからゲームを再開",
+    re.IGNORECASE,
+)
+_RETRY_RESET = re.compile(r"\bretry reset\b|\brestart(?:ed|ing)? from (?:the )?(?:last )?checkpoint\b|チェックポイントから(?:再開|やり直)", re.IGNORECASE)
+
+
+def _retry_windows(observations, frames):
+    samples = sorted(
+        (frames[o["frame_id"]]["source_ms"], o["frame_id"], o)
+        for o in observations if o["frame_id"] in frames
+    )
+    previous = None
+    for stamp, frame_id, observation in samples:
+        text = " ".join(observation.get(key, "") for key in ("screen_text_ja", "ongoing_state_ja", "instant_event_ja"))
+        if _RETRY_DISPLAY.search(text):
+            previous = stamp, frame_id
+        elif previous is not None and stamp > previous[0]:
+            if stamp - previous[0] <= 5000:
+                yield previous, stamp
+            previous = None
+        elif previous is None and _RETRY_RESET.search(text):
+            previous = stamp, frame_id
+
+
+def _retry_loading(window, frames):
+    (start, death_id), stop = window
+    owner = dict(source_id=run.SID, source_digest=run.STATE["game_fingerprint"]["digest"])
+    for onset, black_end in measure_retry(run, start, stop, run.RAW_FRAME_RATE):
+        stamps = sorted({min(stop, round(black_end)), stop, *range(round(black_end) + 125, stop, 125)})
+        samples = [frames[death_id], *(run.frame(t, prefix="integration-transition-frames") for t in stamps)]
+        by_id = {f["id"]: f["source_ms"] for f in samples[1:]}
+        choice = dict(type="string", enum=["", *by_id])
+        result = query(
+            f"retry-loading-{start}-{stop}-{round(onset)}",
+            obj(dict(loading_frame_id=choice, resumed_frame_id=choice)),
+            "The first image is the coarse retry/death observation before a measured native black plateau. "
+            "From the subsequent images, identify the first explicit retry/loading screen immediately after black "
+            "and the first frame of resumed gameplay. Certify only a contiguous, removable loading passage "
+            "with no meaningful action before resumed play. Use empty IDs if either state or the retry link is uncertain.",
+            samples,
+        )
+        loading = by_id.get(result["loading_frame_id"])
+        resumed = by_id.get(result["resumed_frame_id"])
+        if loading is None or resumed is None or not round(black_end) <= loading <= black_end + 125 or resumed <= loading:
+            continue
+        guard = dict(
+            owner, start_ms=start, end_ms=onset, open_start=False, open_end=False,
+            evidence_frame_ids=[death_id, result["loading_frame_id"], result["resumed_frame_id"]],
+            timing_basis="retry_departure_to_native_black", exact_event_timing_verified=False,
+            loading_start_ms=black_end, resumed_ms=resumed,
+        )
+        departure = dict(
+            owner, start_ms=onset, end_ms=black_end, candidate_ms=onset, normal_ms=resumed,
+            native_frames=round((black_end - onset) * run.RAW_FRAME_RATE / 1000),
+            timing_basis="native_black_plateau_in_confirmed_fade",
+            removable_loading_ms=[black_end, resumed],
+        )
+        return guard, departure
+    return None
+
+
 def transitions(combined):
     fm = {f["id"]: f for f in combined["frames"] if _is_gameplay_frame(f)}
     windows = []
@@ -450,8 +515,25 @@ def transitions(combined):
 
     with ThreadPoolExecutor(max_workers=run.BUDGET.luna_limit) as pool:
         results = list(pool.map(inspect_window, enumerate(windows)))
+        retries = list(pool.map(lambda window: _retry_loading(window, fm), _retry_windows(combined["observations"], fm)))
     guards = [guard for owned, _ in results for guard in owned]
     black_choices = [choice for _, choices in results for choice in choices]
+    for guard, departure in filter(None, retries):
+        onset, resumed = guard["end_ms"], guard["resumed_ms"]
+        # Keep independently observed transitions that continue beyond the confirmed reset.
+        if any(g["start_ms"] < resumed < g["end_ms"] or
+               (g["open_end"] and g["start_ms"] < resumed <= g["end_ms"]) for g in guards):
+            continue
+        guards = [
+            g if g["end_ms"] <= onset or g["start_ms"] >= resumed
+            else dict(g, end_ms=onset, open_end=False)
+            for g in guards if g["start_ms"] < onset or g["start_ms"] >= resumed
+        ]
+        guards.append(guard)
+        black_choices = [c for c in black_choices if not onset <= c["candidate_ms"] < resumed]
+        black_choices.append(departure)
+    guards.sort(key=lambda g: g["start_ms"])
+    black_choices.sort(key=lambda c: c["candidate_ms"])
     run.save(run.ROOT / "features/transition-guards.json", guards)
     return dict(guards=guards, black_choices=black_choices)
 
