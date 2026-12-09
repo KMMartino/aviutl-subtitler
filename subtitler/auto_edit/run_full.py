@@ -1244,19 +1244,26 @@ def semantic_projection(result, semantic=None):
     return refresh_semantic_projection(segments, semantic)
 
 
-def voice_packet(result, *, semantic=None):
+def voice_packet(result, *, semantic=None, vocal_observations=()):
     pcm, sr = sf.read(ROOT / "audio/native.wav", dtype="float32")
-    activities, audit = transcribed_voice_activities(result, pcm=pcm, sample_rate=sr, duration_ms=DURATION)
+    observations = tuple(vocal_observations or ())
+    activities, audit = transcribed_voice_activities(
+        result, pcm=pcm, sample_rate=sr, duration_ms=DURATION, vocal_observations=observations
+    )
     semantic = semantic_projection(result, semantic)
     out = planner_speech_evidence(activities, semantic, source_id=SID, scope_ms=(0, DURATION))
     save(ROOT / "audio/planner-evidence.json", out)
-    save(ROOT / "audio/voice-recovery.json", dict(audit, input_signature=voice_input_signature(result)))
+    save(
+        ROOT / "audio/voice-recovery.json",
+        dict(audit, input_signature=voice_input_signature(result, vocal_observations=observations)),
+    )
     return out
 
 
-def voice_input_signature(result):
+def voice_input_signature(result, *, vocal_observations=()):
     wav = ROOT / "audio/native.wav"
     stat = wav.stat()
+    observations = tuple(vocal_observations or ())
     return dict(
         version=RECOVERY_VERSION,
         source_id=SID,
@@ -1267,21 +1274,35 @@ def voice_input_signature(result):
             for p in sorted((ROOT / "audio").glob("alignment-vad-*.json"))
         },
         result_sha256=hashlib.sha256(json.dumps(result, sort_keys=True, ensure_ascii=False).encode("utf8")).hexdigest(),
+        vocal_observations_sha256=hashlib.sha256(
+            json.dumps(list(observations), sort_keys=True, ensure_ascii=False).encode("utf8")
+        ).hexdigest(),
         native_size=stat.st_size,
         native_mtime_ns=stat.st_mtime_ns,
     )
 
 
-def ensure_voice_packet(result):
+def ensure_voice_packet(result, *, vocal_observations=None):
     path = ROOT / "audio/planner-evidence.json"
     audit = ROOT / "audio/voice-recovery.json"
-    signature = voice_input_signature(result)
+    if vocal_observations is None and (ROOT / "features/combined.json").exists():
+        vocal_observations = load(ROOT / "features/combined.json").get("vocal_observations", ())
+    observations = tuple(vocal_observations or ())
+    signature = voice_input_signature(result, vocal_observations=observations)
     if path.exists() and audit.exists():
         saved = load(audit)
         previous = saved.get("input_signature", {})
         if previous == signature:
             return load(path)
-        native_keys = ["version", "source_id", "duration_ms", "result_sha256", "native_size", "native_mtime_ns"]
+        native_keys = [
+            "version",
+            "source_id",
+            "duration_ms",
+            "result_sha256",
+            "vocal_observations_sha256",
+            "native_size",
+            "native_mtime_ns",
+        ]
         if all(previous.get(k) == signature[k] for k in native_keys):
             cached = load(path)
             cached["semantic_speech"] = semantic_projection(result, cached["semantic_speech"])
@@ -1290,7 +1311,7 @@ def ensure_voice_packet(result):
             save(audit, dict(saved, input_signature=signature))
             return out
     semantic = load(path)["semantic_speech"] if path.exists() else None
-    return voice_packet(result, semantic=semantic)
+    return voice_packet(result, semantic=semantic, vocal_observations=observations)
 
 
 def raw_packet(a, b, frames, observations, speech, shared):
@@ -1755,7 +1776,7 @@ def export(plans, speech):
     voices = _non_overlapping_markers(voices)
     narrations = _non_overlapping_markers(narrations)
     topics = _non_overlapping_markers(topics)
-    scenes = _non_overlapping_markers(scenes)
+    # Preserve overlapping provisional and verified scene markers; review_media allocates layers.
     path = review_media.review(
         ROOT,
         load(ROOT / "source.json"),

@@ -120,3 +120,17 @@ class RetryLoadingTests(unittest.TestCase):
         read.assert_called_once_with(self.run, 60, 13, 60)
         with self.assertRaisesRegex(ValueError, "consecutive"):
             retry_black_plateaus(metrics[1:4] + metrics[5:], 60)
+
+    def test_retry_window_bridges_sampled_loading_frame_to_resumed_gameplay(self):
+        self.combined["frames"] = [
+            dict(id="f0", source_ms=4000),
+            dict(id="f1", source_ms=6500),
+            dict(id="f2", source_ms=9500),
+        ]
+        self.combined["observations"] = [
+            dict(frame_id="f0", transition_state="stable", screen_text_ja="YOU ARE DEAD", ongoing_state_ja="", instant_event_ja=""),
+            dict(frame_id="f1", transition_state="stable", screen_text_ja="Loading...", ongoing_state_ja="", instant_event_ja=""),
+            dict(frame_id="f2", transition_state="stable", screen_text_ja="", ongoing_state_ja="探索再開", instant_event_ja=""),
+        ]
+        _, native, _ = self.collect(dict(loading_frame_id="", resumed_frame_id=""))
+        native.assert_called_once_with(self.run, 4000, 9500, 60)

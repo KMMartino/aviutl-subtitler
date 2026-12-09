@@ -10,9 +10,11 @@ SEQUENCE_VERSION = 3
 build_request = build_outline_request
 
 
-def resolve_parents(value, sections, lookup, *, speech=None, frame_times=None):
+def resolve_parents(value, sections, lookup, *, speech=None, frame_times=None, locked_cutscenes=None):
     if value.get("sequence_contract_version") == 3:
-        return resolve_outline(value, sections, lookup, frame_times=frame_times)
+        return resolve_outline(
+            value, sections, lookup, frame_times=frame_times, locked_cutscenes=locked_cutscenes
+        )
     """Resolve model IDs with the same coverage and original-insert rules as the runner."""
     parents = []
     narrated = [s for s in sections if s["treatment"] == "narrate"]
@@ -115,7 +117,18 @@ def main(run):
     value = run.inspect(job, target)
     if value.get("sequence_contract_version") != SEQUENCE_VERSION:
         raise ValueError("Saved narration uses the previous sequence contract; restart from action_planning")
-    parents = resolve_parents(value, sections, lookup, speech=speech, frame_times=frame_times)
+    locked_cutscenes = []
+    shared_path = run.ROOT / "structure/shared.json"
+    if shared_path.exists():
+        shared = run.load(shared_path)
+        locked_cutscenes = [
+            (u["start_ms"], u["end_ms"])
+            for u in shared.get("fixed_passages", [])
+            if u.get("kind") == "cutscene"
+        ]
+    parents = resolve_parents(
+        value, sections, lookup, speech=speech, frame_times=frame_times, locked_cutscenes=locked_cutscenes
+    )
     # Store each global parent once in its first source owner; export reads all owners.
     for p in parents:
         owner = next(

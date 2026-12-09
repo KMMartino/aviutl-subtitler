@@ -353,6 +353,7 @@ _RETRY_DISPLAY = re.compile(
     re.IGNORECASE,
 )
 _RETRY_RESET = re.compile(r"\bretry reset\b|\brestart(?:ed|ing)? from (?:the )?(?:last )?checkpoint\b|チェックポイントから(?:再開|やり直)", re.IGNORECASE)
+_RETRY_LOADING = re.compile(r"\bload(?:ing)?\b|\bblack\b|ロード|読み込み|暗転", re.IGNORECASE)
 
 
 def _retry_windows(observations, frames):
@@ -361,16 +362,27 @@ def _retry_windows(observations, frames):
         for o in observations if o["frame_id"] in frames
     )
     previous = None
+    saw_loading = False
     for stamp, frame_id, observation in samples:
         text = " ".join(observation.get(key, "") for key in ("screen_text_ja", "ongoing_state_ja", "instant_event_ja"))
         if _RETRY_DISPLAY.search(text):
             previous = stamp, frame_id
+            saw_loading = False
         elif previous is not None and stamp > previous[0]:
-            if stamp - previous[0] <= 5000:
-                yield previous, stamp
-            previous = None
+            span = stamp - previous[0]
+            if span > 12000:
+                previous = None
+                saw_loading = False
+            elif _RETRY_LOADING.search(text) or observation.get("transition_state") != "stable":
+                saw_loading = True
+            else:
+                if span <= 5000 or saw_loading:
+                    yield previous, stamp
+                previous = None
+                saw_loading = False
         elif previous is None and _RETRY_RESET.search(text):
             previous = stamp, frame_id
+            saw_loading = False
 
 
 def _retry_loading(window, frames):

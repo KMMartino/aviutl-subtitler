@@ -129,3 +129,19 @@ class NarrationExportTests(unittest.TestCase):
         short = ExoMarker(2, 3, "short")
         long = ExoMarker(2, 4, "long")
         self.assertEqual(review_media.nested_marker_layers([long, short]), [[short], [long]])
+
+    def test_resolve_outline_rejects_narration_absorbing_locked_cutscene(self):
+        sections = [
+            dict(start_ms=0, end_ms=1000, treatment="narrate", facts=[
+                dict(id="fact-1", source_start_ms=100, source_end_ms=900, evidence_frame_ids=["f1"]),
+            ]),
+            dict(start_ms=1000, end_ms=2000, treatment="keep", facts=[]),
+            dict(start_ms=2000, end_ms=3000, treatment="narrate", facts=[]),
+        ]
+        lookup = {"b0": 0, "b1": 1000, "b2": 2000, "b3": 3000}
+        value = dict(passages=[dict(
+            start_id="b0", end_id="b3", title_ja="要点", end_reason_ja="終了",
+            points=[dict(text_ja="説明", supports=[dict(start_id="b0", end_id="b1", fact_ids=["fact-1"])])],
+        )])
+        with self.assertRaisesRegex(ValueError, "locked cutscene"):
+            resolve_outline(value, sections, lookup, frame_times={"f1": 500}, locked_cutscenes=[(1000, 2000)])

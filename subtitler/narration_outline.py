@@ -66,7 +66,8 @@ def build_outline_request(run: Any, sections: list[dict[str, Any]], speech: dict
               'Combine related details; avoid reciting every stat or rationale. Preserve meaningful choices, effects '
               'and corrections without claiming outcomes absent from the facts. Keep each point concise. '
               'The outer sequence is continuous source footage for the editor, including the lead-in and tail in its '
-              'narrated sections. Within it, choose recommended keeps that show the supporting action or visual result. '
+              'narrated sections. Never span a narration sequence across a locked cutscene. '
+              'Within it, choose recommended keeps that show the supporting action or visual result. '
               'Use frame times and section context to bracket each usable select. Each range must contain a cited '
               'evidence frame. Selects are recommendations within the continuous footage. They do not split the media '
               'or prescribe audio. Points may reference multiple disjoint ranges or overlap where '
@@ -76,7 +77,8 @@ def build_outline_request(run: Any, sections: list[dict[str, Any]], speech: dict
 
 
 def resolve_outline(value: dict[str, Any], sections: list[dict[str, Any]],
-                    lookup: dict[str, int], *, frame_times: dict[str, int] | None = None) -> list[dict[str, Any]]:
+                    lookup: dict[str, int], *, frame_times: dict[str, int] | None = None,
+                    locked_cutscenes: list[tuple[int, int]] | None = None) -> list[dict[str, Any]]:
     facts = facts_for(sections)
     parents = []
     covered: set[tuple[int, int]] = set()
@@ -87,6 +89,8 @@ def resolve_outline(value: dict[str, Any], sections: list[dict[str, Any]],
         if not cursor <= a < b or not children or children[0]['start_ms'] != a or children[-1]['end_ms'] != b or any(
                 children[i]['treatment'] != 'narrate' for i in (0, -1)):
             raise ValueError('Outline must use ordered narrated child edges')
+        if locked_cutscenes and any(lo < b and hi > a for lo, hi in locked_cutscenes):
+            raise ValueError('Narration sequence cannot absorb a locked cutscene')
         if not parent['title_ja'].strip() or not parent['end_reason_ja'].strip() or not parent['points']:
             raise ValueError('Outline needs a title and points')
         for point in parent['points']:

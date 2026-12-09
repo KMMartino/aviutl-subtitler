@@ -179,6 +179,12 @@ def integrated_collection():
         disposition = "collected"
     # The verified uniform-hold algorithm is part of collection for all transition guards.
     uniform_guards.main()
+    # Re-project voice recovery with collected incidental vocal classifications (e.g., sniffs).
+    if (run.ROOT / "audio/result.json").exists() and (run.ROOT / "features/combined.json").exists():
+        run.ensure_voice_packet(
+            run.load(run.ROOT / "audio/result.json"),
+            vocal_observations=run.load(run.ROOT / "features/combined.json").get("vocal_observations", ()),
+        )
     return dict(
         disposition=disposition,
         enabled=["terminology_prepass", "vocal_classes", "transition_and_uniform_holds", "dialogue_relevance"],
