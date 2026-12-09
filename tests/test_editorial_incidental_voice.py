@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
+import subtitler.auto_edit.inspect_requested_audio  # noqa: F401
 from subtitler.auto_edit.voice_tail_placement import apply
 from subtitler.editorial_segment_router import route_policy
 from subtitler.editorial_voice_cut_margin import assert_voice_cut_margin, voice_cut_envelopes

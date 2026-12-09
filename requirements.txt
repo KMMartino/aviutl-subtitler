@@ -1,6 +1,7 @@
 # Exact top-level runtime versions. The managed Windows runtime and CI install
 # the fully resolved requirements-lock-win.txt instead.
 numpy==2.4.6
+pillow==12.3.0
 soundfile==0.13.1
 pydub==0.25.1
 silero-vad==6.2.1

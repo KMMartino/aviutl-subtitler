@@ -22,7 +22,7 @@ ENDPOINT = "https://example.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
 
 class AutoEditPreflightTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = self.root / "inference"
         self.codex = self.root / "codex.exe"
         self.ffmpeg = self.root / "ffmpeg.exe"
