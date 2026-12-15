@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent } from "react";
+import { startResize } from "../lib/resizeInteraction";
+import { memo, useEffect, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   AlertTriangle,
   ChevronDown,
@@ -47,9 +48,8 @@ type AnalysisDialog = {
   privacyNotice: string;
 };
 
-export default function MediaLibraryScreen() {
+function MediaLibraryScreen() {
   const { locale, t } = useI18n();
-  const libraryView = useRef<HTMLElement>(null);
   const assetRequest = useRef(0);
   const [leftPanelWidth, setLeftPanelWidth] = useState(25);
   const [rightPanelWidth, setRightPanelWidth] = useState(28);
@@ -127,10 +127,11 @@ export default function MediaLibraryScreen() {
   }, [query]);
 
   useEffect(() => {
+    if (!directoryMenu) return;
     const close = () => setDirectoryMenu(null);
     window.addEventListener("pointerdown", close);
     return () => window.removeEventListener("pointerdown", close);
-  }, []);
+  }, [directoryMenu]);
 
   useEffect(() => {
     if (!assets.length) return;
@@ -552,28 +553,6 @@ export default function MediaLibraryScreen() {
     }
   }
 
-  function startPanelResize(event: PointerEvent<HTMLDivElement>, divider: "left" | "right") {
-    const container = libraryView.current;
-    if (!container) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const bounds = container.getBoundingClientRect();
-    const move = (moveEvent: globalThis.PointerEvent) => {
-      if (divider === "left") {
-        setLeftPanelWidth(Math.min(38, Math.max(17, (moveEvent.clientX - bounds.left) / bounds.width * 100)));
-      } else {
-        setRightPanelWidth(Math.min(38, Math.max(18, (bounds.right - moveEvent.clientX) / bounds.width * 100)));
-      }
-    };
-    const stop = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop, { once: true });
-    window.addEventListener("pointercancel", stop, { once: true });
-  }
-
   const selectedEstimate = analysisDialog?.mode === "bulk"
     ? analysisDialog.bulkEstimates?.find((estimate) => estimate.detail === analysisDetail)
     : analysisDialog?.estimates.find((estimate) => estimate.detail === analysisDetail);
@@ -581,7 +560,6 @@ export default function MediaLibraryScreen() {
     .reduce((totalCount, directories) => totalCount + directories.filter((directory) => directory.hidden).length, 0);
   return (
     <section
-      ref={libraryView}
       className="library-view"
       aria-label={t("media.aria")}
       style={{
@@ -699,11 +677,17 @@ export default function MediaLibraryScreen() {
         </button>
       </div>
 
-      <div className="library-divider library-divider-left" role="separator" aria-orientation="vertical" onPointerDown={(event) => startPanelResize(event, "left")} />
+      <div className="library-divider library-divider-left" role="separator" aria-orientation="vertical" onPointerDown={(event) => startResize(event, "--library-left-width", "left", 17, 38, setLeftPanelWidth)} />
 
       <div className="library-catalog panel">
         <div className="panel-title">
-          <span>{t("media.catalog")} <small>{t("media.assets", { count: total.toLocaleString(locale) })}</small></span>
+          <div className="library-catalog-heading">
+            <span>{t("media.catalog")} <small>{t("media.assets", { count: total.toLocaleString(locale) })}</small></span>
+            <div className="library-selection-count" style={{ visibility: checkedIds.size ? "visible" : "hidden" }}>
+              <span>{t("media.selectedCount", { count: checkedIds.size.toLocaleString(locale) })}</span>
+              <button disabled={preparingBulk} onClick={() => setCheckedIds(new Set())}>{t("media.clearSelection")}</button>
+            </div>
+          </div>
           <div className="library-bulk-actions">
             <button disabled={preparingBulk || loading || !total} onClick={() => void selectAllAssets()}>{t("media.selectAll")}</button>
             <select aria-label={t("media.bulkActions")} value={bulkAction} disabled={analysisRunning || preparingBulk} onChange={(event) => setBulkAction(event.target.value)}>
@@ -713,10 +697,6 @@ export default function MediaLibraryScreen() {
             <button disabled={!checkedIds.size || !bulkAction || analysisRunning || preparingBulk} onClick={() => void openBulkAnalysis()}>{t("common.apply")}</button>
           </div>
         </div>
-        {checkedIds.size > 0 && <div className="library-selection-count">
-          <span>{t("media.selectedCount", { count: checkedIds.size.toLocaleString(locale) })}</span>
-          <button disabled={preparingBulk} onClick={() => setCheckedIds(new Set())}>{t("media.clearSelection")}</button>
-        </div>}
         {directoryFilter && (
           <div className="library-directory-filter">
             <span>{t("media.showingOnly", { label: directoryFilter.label })}</span>
@@ -776,7 +756,7 @@ export default function MediaLibraryScreen() {
         </div>
       </div>
 
-      <div className="library-divider library-divider-right" role="separator" aria-orientation="vertical" onPointerDown={(event) => startPanelResize(event, "right")} />
+      <div className="library-divider library-divider-right" role="separator" aria-orientation="vertical" onPointerDown={(event) => startResize(event, "--library-right-width", "right", 18, 38, setRightPanelWidth)} />
 
       <aside className="library-detail panel">
         <div className="panel-title">{t("media.assetDetails")}</div>
@@ -989,39 +969,44 @@ export default function MediaLibraryScreen() {
               <span id="web-import-title"><Globe size={17} /> {t("media.addWeb")}</span>
               <button className="icon-button" aria-label={t("common.close")} disabled={webBusy} onClick={() => setWebOpen(false)}><X size={17} /></button>
             </div>
-            {error && <div className="library-alert error" role="alert"><AlertTriangle size={15} /> {error}</div>}
-            {!webProbe ? (
-              <form className="stack" onSubmit={inspectWebSource}>
-                <p className="library-help">{t("media.webHelp")}</p>
-                <label>{t("media.sourceUrl")}<input type="url" required value={webUrl} onChange={(event) => setWebUrl(event.target.value)} placeholder="https://…" /></label>
-                <button className="primary" disabled={webBusy || !webUrl.trim()} type="submit">{webBusy ? t("media.inspecting") : t("media.inspectSource")}</button>
-              </form>
-            ) : (
-              <div className="stack">
-                <div className="library-web-summary">
-                  <strong>{webProbe.title}</strong>
-                  <span>{webProbe.creator || t("media.unknownCreator")}{webProbe.durationSec !== null ? ` · ${formatDuration(webProbe.durationSec * 1000)}` : ""}</span>
-                  <small>{webProbe.sourcePageUrl}</small>
+            <div className="library-web-body" key={webProbe ? "confirm" : "url"}>
+              {error && <div className="library-alert error" role="alert"><AlertTriangle size={15} /> {error}</div>}
+              {!webProbe ? (
+                <form id="web-source-form" className="stack" onSubmit={inspectWebSource}>
+                  <p className="library-help">{t("media.webHelp")}</p>
+                  <label>{t("media.sourceUrl")}<input type="url" required value={webUrl} onChange={(event) => setWebUrl(event.target.value)} placeholder="https://…" /></label>
+                </form>
+              ) : (
+                <div className="stack">
+                  <div className="library-web-summary">
+                    <strong>{webProbe.title}</strong>
+                    <span>{webProbe.creator || t("media.unknownCreator")}{webProbe.durationSec !== null ? ` · ${formatDuration(webProbe.durationSec * 1000)}` : ""}</span>
+                    <small>{webProbe.sourcePageUrl}</small>
+                  </div>
+                  <label>{t("media.finalDescription")}<textarea value={webDescription} onChange={(event) => setWebDescription(event.target.value)} /></label>
+                  <div className="two-col">
+                    <label>{t("media.creator")}<input value={webCreator} onChange={(event) => setWebCreator(event.target.value)} /></label>
+                    <label>{t("media.licenseNote")}<input value={webLicense} onChange={(event) => setWebLicense(event.target.value)} placeholder={t("media.licensePlaceholder")} /></label>
+                  </div>
+                  {webProbe.durationSec !== null && webProbe.durationSec > 1200 && (
+                    <label>{t("media.windowStart")}<input type="number" min={0} max={Math.max(0, webProbe.durationSec - 1)} value={webWindowStart} onChange={(event) => setWebWindowStart(Number(event.target.value))} /></label>
+                  )}
+                  <label className="check library-rights-confirmation">
+                    <input type="checkbox" checked={rightsConfirmed} onChange={(event) => setRightsConfirmed(event.target.checked)} />
+                    {t("media.rightsConfirm")}
+                  </label>
+                  <p className="library-help">{t("media.webDownloadHelp")}</p>
                 </div>
-                <label>{t("media.finalDescription")}<textarea value={webDescription} onChange={(event) => setWebDescription(event.target.value)} /></label>
-                <div className="two-col">
-                  <label>{t("media.creator")}<input value={webCreator} onChange={(event) => setWebCreator(event.target.value)} /></label>
-                  <label>{t("media.licenseNote")}<input value={webLicense} onChange={(event) => setWebLicense(event.target.value)} placeholder={t("media.licensePlaceholder")} /></label>
-                </div>
-                {webProbe.durationSec !== null && webProbe.durationSec > 1200 && (
-                  <label>{t("media.windowStart")}<input type="number" min={0} max={Math.max(0, webProbe.durationSec - 1)} value={webWindowStart} onChange={(event) => setWebWindowStart(Number(event.target.value))} /></label>
-                )}
-                <label className="check library-rights-confirmation">
-                  <input type="checkbox" checked={rightsConfirmed} onChange={(event) => setRightsConfirmed(event.target.checked)} />
-                  {t("media.rightsConfirm")}
-                </label>
-                <p className="library-help">{t("media.webDownloadHelp")}</p>
-                <div className="button-row">
-                  <button disabled={webBusy} onClick={() => { setWebProbe(null); setRightsConfirmed(false); }}>{t("common.back")}</button>
-                  <button className="primary" disabled={webBusy || !rightsConfirmed || !webDescription.trim()} onClick={() => void acquireWebSource()}><Download size={16} /> {webBusy ? t("media.downloading") : t("media.approveDownload")}</button>
-                </div>
-              </div>
-            )}
+              )}
+            </div>
+            <footer className="button-row">
+              {!webProbe ? (
+                <button className="primary" disabled={webBusy || !webUrl.trim()} type="submit" form="web-source-form">{webBusy ? t("media.inspecting") : t("media.inspectSource")}</button>
+              ) : <>
+                <button disabled={webBusy} onClick={() => { setWebProbe(null); setRightsConfirmed(false); }}>{t("common.back")}</button>
+                <button className="primary" disabled={webBusy || !rightsConfirmed || !webDescription.trim()} onClick={() => void acquireWebSource()}><Download size={16} /> {webBusy ? t("media.downloading") : t("media.approveDownload")}</button>
+              </>}
+            </footer>
           </section>
         </div>
       )}
@@ -1151,3 +1136,5 @@ function formatBytes(bytes: number): string {
   }
   return `${value.toFixed(value >= 10 ? 1 : 2)} ${unit}`;
 }
+
+export default memo(MediaLibraryScreen);

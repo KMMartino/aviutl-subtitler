@@ -59,29 +59,60 @@ describe("bounded media process", () => {
     const coordinator = new MediaAnalysisCoordinator();
     const first = coordinator.analyze("C:\\first.mp4");
     const firstAssertion = expect(first).rejects.toMatchObject({ name: "AbortError" });
+    await Promise.resolve();
     const second = coordinator.analyze("C:\\second.mp4");
     const secondAssertion = expect(second).rejects.toMatchObject({ name: "AbortError" });
     expect(children[0].killed).toBe(true);
+    await Promise.resolve();
     coordinator.cancel();
     await firstAssertion;
     await secondAssertion;
     expect(children[1].killed).toBe(true);
   });
 
-  it("starts a fresh analysis when the same path is selected again", async () => {
+  it("shares a single Moments probe across visual and speech slots", async () => {
     const coordinator = new MediaAnalysisCoordinator();
-    const first = coordinator.analyze("C:\\same.mp4");
-    const firstAssertion = expect(first).rejects.toMatchObject({ name: "AbortError" });
-    const second = coordinator.analyze("C:\\same.mp4");
+    const video = coordinator.analyze("game", "visual");
+    const speech = coordinator.analyze("game", "speech");
+    await Promise.resolve();
+    expect(children).toHaveLength(1);
+    complete(0);
+    expect(await speech).toBe(await video);
+  });
 
-    expect(children[0].killed).toBe(true);
-    children[1].stdout.emit("data", Buffer.from("{}"));
-    children[1].emit("close", 0);
+  it("runs paired recordings together and queues a third source", async () => {
+    const coordinator = new MediaAnalysisCoordinator();
+    const game = coordinator.analyze("game", "visual");
+    const face = coordinator.analyze("face", "speech");
+    const other = coordinator.analyze("other", "drawer");
+    await Promise.resolve();
+    expect(children).toHaveLength(2);
+    complete(1);
+    await face;
+    await Promise.resolve();
+    expect(children).toHaveLength(3);
+    complete(0);
+    complete(2);
+    await Promise.all([game, other]);
+  });
 
-    await firstAssertion;
-    await expect(second).resolves.toMatchObject({ audioTracks: [], thumbnailDataUrl: "" });
+  it("only supersedes the changing slot of a shared probe", async () => {
+    const coordinator = new MediaAnalysisCoordinator();
+    const game = coordinator.analyze("game", "visual");
+    const old = coordinator.analyze("game", "speech");
+    const face = coordinator.analyze("face", "speech");
+    await expect(old).rejects.toMatchObject({name:"AbortError"});
+    expect(children[0].killed).toBe(false);
+    complete(0);
+    complete(1);
+    await Promise.all([game, face]);
   });
 });
+
+function complete(index: number) {
+  children[index].stdout.emit("data", Buffer.from("{}"));
+  children[index].emit("close", 0);
+}
 
 describe("frame-rate metadata", () => {
   it("parses rational rates", () => {

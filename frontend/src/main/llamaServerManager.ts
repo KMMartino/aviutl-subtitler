@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { executableVersion } from "./executableVersion";
 import type { CurrentLlamaServerState, LlamaBackendId, LlamaBackendOption, LlamaReleaseAsset, LlamaReleaseCheck, ManagedLlamaStatus } from "../renderer/lib/types";
 import { downloadVerifiedArtifact, writeArtifactMetadata } from "./artifactIntegrity";
 import { extractZipArchive } from "./archiveExtractor";
@@ -103,7 +103,7 @@ export function managedLlamaInstallDir(root: string, backend: LlamaBackendId, re
   return path.join(managedLlamaRoot(root), backend, releaseTag);
 }
 
-export function getManagedLlamaStatus(root: string, backend: LlamaBackendId, releaseTag?: string): ManagedLlamaStatus {
+export async function getManagedLlamaStatus(root: string, backend: LlamaBackendId, releaseTag?: string): Promise<ManagedLlamaStatus> {
   const tag = releaseTag || latestInstalledRelease(root, backend);
   const installDir = tag ? managedLlamaInstallDir(root, backend, tag) : path.join(managedLlamaRoot(root), backend);
   const serverPath = tag && hasInstallMetadata(installDir, tag) ? findLlamaServerExe(installDir) : "";
@@ -113,11 +113,11 @@ export function getManagedLlamaStatus(root: string, backend: LlamaBackendId, rel
     installed: Boolean(serverPath),
     installDir,
     serverPath,
-    version: serverPath ? versionOfServerSync(serverPath) : ""
+    version: serverPath ? await versionOfServer(serverPath).catch(() => "") : ""
   };
 }
 
-export function getCurrentLlamaServerState(root: string, serverPath: string): CurrentLlamaServerState {
+export async function getCurrentLlamaServerState(root: string, serverPath: string): Promise<CurrentLlamaServerState> {
   const valid = Boolean(serverPath && fs.existsSync(serverPath));
   const managed = valid && isManagedServerPath(root, serverPath);
   if (!managed) {
@@ -127,24 +127,24 @@ export function getCurrentLlamaServerState(root: string, serverPath: string): Cu
       backend: "",
       releaseTag: "",
       serverPath,
-      version: valid ? versionOfServerSync(serverPath) : "",
+      version: valid ? await versionOfServer(serverPath).catch(() => "") : "",
       previous: null
     };
   }
   const parsed = parseManagedServerPath(root, serverPath);
-  const previous = parsed ? previousInstalledStatus(root, parsed.backend, parsed.releaseTag) : null;
+  const previous = parsed ? await previousInstalledStatus(root, parsed.backend, parsed.releaseTag) : null;
   return {
     managed: true,
     valid,
     backend: parsed?.backend ?? "",
     releaseTag: parsed?.releaseTag ?? "",
     serverPath,
-    version: versionOfServerSync(serverPath),
+    version: await versionOfServer(serverPath).catch(() => ""),
     previous
   };
 }
 
-export function deleteManagedLlamaBackend(root: string, backend: LlamaBackendId): ManagedLlamaStatus {
+export async function deleteManagedLlamaBackend(root: string, backend: LlamaBackendId): Promise<ManagedLlamaStatus> {
   const backendRoot = path.join(managedLlamaRoot(root), backend);
   if (!isWithin(managedLlamaRoot(root), backendRoot)) throw new Error("Refusing to delete llama-server outside the managed app tools directory.");
   fs.rmSync(backendRoot, { recursive: true, force: true });
@@ -163,7 +163,7 @@ export async function downloadManagedLlamaServer(
   const asset = matchReleaseAsset(release, backend);
   onLog(`[llama] selected asset: ${asset.assetName}\n`);
 
-  const existing = getManagedLlamaStatus(root, backend, release.tag_name);
+  const existing = await getManagedLlamaStatus(root, backend, release.tag_name);
   if (existing.installed) {
     onLog(`[llama] already installed: ${existing.serverPath}\n`);
     return existing;
@@ -286,10 +286,10 @@ function installedReleases(root: string, backend: LlamaBackendId): Array<{ name:
     .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
 }
 
-function previousInstalledStatus(root: string, backend: LlamaBackendId, currentReleaseTag: string): ManagedLlamaStatus | null {
+async function previousInstalledStatus(root: string, backend: LlamaBackendId, currentReleaseTag: string): Promise<ManagedLlamaStatus | null> {
   const previous = installedReleases(root, backend).find((release) => release.name !== currentReleaseTag);
   if (!previous) return null;
-  const status = getManagedLlamaStatus(root, backend, previous.name);
+  const status = await getManagedLlamaStatus(root, backend, previous.name);
   return status.installed ? status : null;
 }
 
@@ -312,12 +312,6 @@ function parseManagedServerPath(root: string, serverPath: string): { backend: Ll
   return null;
 }
 
-function versionOfServerSync(serverPath: string): string {
-  const result = spawnSync(serverPath, ["--version"], { encoding: "utf8", timeout: 5000, windowsHide: true });
-  if (result.error || result.status !== 0) return "";
-  return `${result.stdout}${result.stderr}`.trim();
-}
-
 function hasInstallMetadata(installDir: string, releaseTag: string): boolean {
   try {
     const value = JSON.parse(fs.readFileSync(path.join(installDir, "artifact.json"), "utf8")) as { bytes?: number; sha256?: string; revision?: string };
@@ -327,18 +321,8 @@ function hasInstallMetadata(installDir: string, releaseTag: string): boolean {
   }
 }
 
-function versionOfServer(serverPath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(serverPath, ["--version"], { windowsHide: true });
-    let output = "";
-    child.stdout.on("data", (chunk) => { output += chunk.toString(); });
-    child.stderr.on("data", (chunk) => { output += chunk.toString(); });
-    child.on("error", reject);
-    child.on("exit", (code) => {
-      if (code === 0) resolve(output.trim());
-      else reject(new Error(`llama-server --version exited with code ${code}`));
-    });
-  });
+function versionOfServer(serverPath: string) {
+  return executableVersion(serverPath, "--version");
 }
 
 function firstLine(text: string): string {

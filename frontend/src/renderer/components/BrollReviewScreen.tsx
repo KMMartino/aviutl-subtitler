@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, Check, Eye, FolderOpen, Sparkles, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import type { BrollCandidate, BrollReviewDecision, MediaAnalysisDetail, MediaAnalysisScope, MediaAssetAnalysisEstimate, MediaAssetDetail } from "../lib/types";
 import { formatTimecode, parseTimecode } from "../lib/timecodes";
 import { applyBrollDecision } from "../lib/brollReview";
@@ -44,7 +44,7 @@ export default function BrollReviewScreen({ runId, reviewId, candidates, onSubmi
     return [decision];
   }), [candidates, decisions]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!candidate) return;
     let current = true;
     setPreview(null);
@@ -56,21 +56,23 @@ export default function BrollReviewScreen({ runId, reviewId, candidates, onSubmi
     setRangeDescription("");
     setAnalysisTarget(null);
     setNotice("");
-    void Promise.all([
-      window.subtitler.getBrollPreview(runId, candidate.id),
-      window.subtitler.getMediaAsset(candidate.assetId),
-    ]).then(
-      ([nextPreview, nextAsset]) => {
-        if (!current) return;
-        setPreview(nextPreview);
-        setAsset(nextAsset);
-        if (candidate.descriptionRequired && nextAsset.durationMs) setRangeEnd(formatTimecode(nextAsset.durationMs));
-      },
-      (reason: unknown) => {
-        if (current) setPreviewError(reason instanceof Error ? reason.message : String(reason));
-      },
-    );
-    return () => { current = false; };
+    const timer = window.setTimeout(() => {
+      void Promise.all([
+        window.subtitler.getBrollPreview(runId, candidate.id),
+        window.subtitler.getMediaAsset(candidate.assetId),
+      ]).then(
+        ([nextPreview, nextAsset]) => {
+          if (!current) return;
+          setPreview(nextPreview);
+          setAsset(nextAsset);
+          if (candidate.descriptionRequired && nextAsset.durationMs) setRangeEnd(formatTimecode(nextAsset.durationMs));
+        },
+        (reason: unknown) => {
+          if (current) setPreviewError(reason instanceof Error ? reason.message : String(reason));
+        },
+      );
+    }, 60);
+    return () => { current = false; window.clearTimeout(timer); };
   }, [candidate, runId]);
 
   if (!candidate) return <main className="broll-review"><div className="loading">{t("broll.none")}</div></main>;

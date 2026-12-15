@@ -10,12 +10,10 @@ const render = (projectName: string | null, open = false) => renderToStaticMarku
       projectName={projectName}
       projectPath="D:\\SubUtl Projects\\Phantom Blade Zero"
       projectPanelOpen={open}
-      locale="en"
       setupIncomplete={false}
       onSelect={vi.fn()}
       onToggleProjectPanel={vi.fn()}
       onOpenSetupGuide={vi.fn()}
-      onLocale={vi.fn()}
     />
   </I18nProvider>,
 );
@@ -33,6 +31,7 @@ describe("sidebar project switcher", () => {
   it("falls back to a no-project label and toggles the project drawer", () => {
     const closed = render(null);
     expect(closed).toContain("No project open");
+    expect(closed).not.toMatch(/>\s*(EN|JA)\s*</);
     expect(closed).toContain('aria-controls="project-drawer"');
     expect(closed).toContain('aria-expanded="false"');
     expect(render("Demo", true)).toContain('aria-expanded="true"');

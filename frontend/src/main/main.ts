@@ -64,11 +64,13 @@ let silencePreview: SilencePreviewManager | null = null;
 let mediaLibrary: MediaLibraryService | null = null;
 
 function createWindow(): void {
+  const iconPath = path.join(__dirname, "..", "..", "build", "icon.ico");
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 1130,
     minWidth: 1080,
     minHeight: 720,
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     backgroundColor: "#f5f3ef",
     webPreferences: {
@@ -108,6 +110,7 @@ app.whenReady().then(async () => {
   silencePreview = new SilencePreviewManager(path.join(app.getPath("temp"), "SubUtl-silence-preview"));
   silencePreview.initialize();
   createWindow();
+  void silencePreview.cleanupStale().catch(error => console.warn("Preview cache cleanup failed", error));
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -226,7 +229,7 @@ function registerIpc(): void {
       denoPath: settings.ytDlpDenoPath?.trim(),
       cookiesBrowser: settings.ytDlpCookiesBrowser || undefined,
       cookiesProfile: settings.ytDlpCookiesProfile?.trim(),
-      ffmpegLocation: managedFfmpegBinDir(paths()) || undefined,
+      ffmpegLocation: await managedFfmpegBinDir(paths()) || undefined,
     };
   };
   handle("dialog:input-file", (_event, defaultPath?: string) => chooseInputFile(requireWindow(), defaultPath, currentLocale()));
@@ -312,7 +315,7 @@ function registerIpc(): void {
     saveActiveAlignmentModel(ALIGNMENT_MODEL.repo, false, paths());
     return status;
   });
-  handle("media:analyze", (_event, inputPath: string) => mediaAnalysis.analyze(inputPath));
+  handle("media:analyze", (event, inputPath: string, slot?: string) => mediaAnalysis.analyze(inputPath, `${event.sender.id}:${slot ?? inputPath}`));
   handle("library:list-roots", () => requireMediaLibrary().listRoots());
   handle("library:add-root", (_event, rootPath: string) => requireMediaLibrary().addRoot(rootPath));
   handle("library:set-root-enabled", (_event, rootId: string, enabled: boolean) => (
@@ -537,7 +540,7 @@ function registerIpc(): void {
         silencePreview?.cleanupRun(runId);
         if (projectRun) await projects.finish(projectRun.project.directory, projectRun.result.id, status);
       },
-    }, providers);
+    }, providers, providers ? undefined : await managedFfmpegBinDir(paths()));
     silencePreview?.registerRun(result.runId, request);
     return { ...result, project: projectRun?.project, outputPath, sidecarDir };
     } catch (error) {

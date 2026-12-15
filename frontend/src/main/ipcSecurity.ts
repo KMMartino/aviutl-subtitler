@@ -45,8 +45,14 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
     case "project:create": exactRange(args, 1, 2); assertShortString(args[0]); if (args[1] !== undefined) assertAbsolutePath(args[1]); return;
     case "project:update": {
       exact(args, 1); assertPlainObject(args[0]); const update = args[0];
-      assertAbsolutePath(update.directory); assertShortString(update.name);
-      if (!Number.isSafeInteger(update.revision) || !Array.isArray(update.recordings) || update.recordings.length > 1000) fail();
+      assertAbsolutePath(update.directory);
+      if (!Number.isSafeInteger(update.revision)) fail();
+      if ("titleOrGame" in update) {
+        if (Object.keys(update).length !== 3 || typeof update.titleOrGame !== "string" || update.titleOrGame.length > 20000) fail();
+        return;
+      }
+      assertShortString(update.name);
+      if (!Array.isArray(update.recordings) || update.recordings.length > 1000) fail();
       for (const recording of update.recordings) { assertPlainObject(recording); assertShortString(recording.id); validateEditorialSources([recording.source]); }
       assertPlainObject(update.editorial);
       for (const field of ["titleOrGame", "objective"]) if (typeof update.editorial[field] !== "string" || String(update.editorial[field]).length > 20000) fail();
@@ -60,7 +66,11 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
     case "config:get": return enumArg(args, workflows);
     case "config:save": exact(args, 2); assertEnum(args[0], workflows); assertPlainObject(args[1]); return;
     case "env:status": case "env:verify-hosted-models": case "path:exists": case "runtime:python-status":
-    case "media:analyze": case "shell:open-path": case "shell:show-item": return absolutePathArg(args);
+    case "media:analyze":
+      exactRange(args, 1, 2); assertAbsolutePath(args[0]);
+      if (args.length === 2) assertShortString(args[1]);
+      return;
+    case "shell:open-path": case "shell:show-item": return absolutePathArg(args);
     case "env:save-keys": exact(args, 2); assertAbsolutePath(args[0]); assertPlainObject(args[1]); return;
     case "local-models:status": case "local-models:delete-managed": exact(args, 2); assertAbsolutePath(args[0]); assertShortString(args[1]); return;
     case "local-models:download": exactRange(args, 2, 3); assertAbsolutePath(args[0]); assertShortString(args[1]); if (args[2] !== undefined && args[2] !== "direct" && args[2] !== "huggingface") fail(); return;

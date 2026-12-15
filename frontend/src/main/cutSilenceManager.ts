@@ -15,7 +15,7 @@ export const CUT_SILENCE_PRESETS: Array<{ id: ConfiguredPreset; label: string; a
 ];
 
 export async function probeCutSilenceEncoders(): Promise<EncoderProbeResult[]> {
-  const ffmpeg = resolveFfmpegCommand("ffmpeg");
+  const ffmpeg = await resolveFfmpegCommand("ffmpeg");
   const results: EncoderProbeResult[] = [];
   for (const preset of CUT_SILENCE_PRESETS) {
     const output = path.join(os.tmpdir(), `subutl-encoder-probe-${process.pid}-${preset.id}.mkv`);

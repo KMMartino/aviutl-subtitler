@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useMemo } from "react";
 import { DEFAULT_LOG_LIMIT, LogBuffer } from "../lib/logBuffer";
 
 const FLUSH_INTERVAL_MS = 50;
@@ -6,12 +6,26 @@ const FLUSH_INTERVAL_MS = 50;
 export function useBatchedLog(limit = DEFAULT_LOG_LIMIT) {
   const buffer = useRef(new LogBuffer(limit));
   const timer = useRef<number | null>(null);
-  const [logs, setLogs] = useState("");
+  const logs = useMemo(() => {
+    let snapshot = "";
+    const listeners = new Set<() => void>();
+    return {
+      getSnapshot: () => snapshot,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+      publish(text: string) {
+        snapshot = text;
+        for (const listener of listeners) listener();
+      },
+    };
+  }, []);
 
   const flush = useCallback(() => {
     timer.current = null;
-    setLogs(buffer.current.value());
-  }, []);
+    logs.publish(buffer.current.value());
+  }, [logs]);
 
   const schedule = useCallback(() => {
     if (timer.current === null) timer.current = window.setTimeout(flush, FLUSH_INTERVAL_MS);
@@ -36,3 +50,5 @@ export function useBatchedLog(limit = DEFAULT_LOG_LIMIT) {
 
   return { logs, append, replace, clear };
 }
+
+export type LogSource = string | ReturnType<typeof useBatchedLog>["logs"];

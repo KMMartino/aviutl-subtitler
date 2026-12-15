@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { executableVersion } from "./executableVersion";
 import { runtimePaths, type RuntimePaths } from "./paths";
 import { downloadVerifiedArtifact, writeArtifactMetadata } from "./artifactIntegrity";
 import { extractZipArchive } from "./archiveExtractor";
@@ -102,14 +102,14 @@ export async function deleteManagedFfmpeg(paths = runtimePaths()): Promise<Ffmpe
   return getFfmpegStatus(paths);
 }
 
-export function resolveFfmpegCommand(binary: "ffmpeg" | "ffprobe", paths = runtimePaths()): string {
-  if (commandExists("ffmpeg") && commandExists("ffprobe")) return binary;
+export async function resolveFfmpegCommand(binary: "ffmpeg" | "ffprobe", paths = runtimePaths()): Promise<string> {
+  if ((await pathFfmpegStatus()).ready) return binary;
   const managed = managedFfmpegPaths(paths);
   return binary === "ffmpeg" ? managed.ffmpegPath || "ffmpeg" : managed.ffprobePath || "ffprobe";
 }
 
-export function managedFfmpegBinDir(paths = runtimePaths()): string {
-  if (commandExists("ffmpeg") && commandExists("ffprobe")) return "";
+export async function managedFfmpegBinDir(paths = runtimePaths()): Promise<string> {
+  if ((await pathFfmpegStatus()).ready) return "";
   const managed = managedFfmpegPaths(paths);
   return managed.ffmpegPath ? path.dirname(managed.ffmpegPath) : "";
 }
@@ -131,7 +131,12 @@ function hasExpectedMetadata(file: string): boolean {
   }
 }
 
-async function pathFfmpegStatus(): Promise<FfmpegStatus> {
+const pathChecks = new AsyncCache<FfmpegStatus>(30_000);
+function pathFfmpegStatus() {
+  return pathChecks.get(process.env.PATH ?? "", probePath);
+}
+
+async function probePath(): Promise<FfmpegStatus> {
   try {
     const [ffmpegVersion] = await Promise.all([commandVersion("ffmpeg"), commandVersion("ffprobe")]);
     return { source: "path", ffmpegPath: "ffmpeg", ffprobePath: "ffprobe", version: firstLine(ffmpegVersion), ready: true, managedInstalled: false, error: "" };
@@ -140,21 +145,8 @@ async function pathFfmpegStatus(): Promise<FfmpegStatus> {
   }
 }
 
-function commandVersion(command: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, ["-version"], { windowsHide: true });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
-    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
-    child.on("error", (error) => reject(error));
-    child.on("exit", (code) => code === 0 ? resolve(stdout) : reject(new Error(stderr.trim() || `${command} failed`)));
-  });
-}
-
-function commandExists(command: string): boolean {
-  const result = spawnSync(command, ["-version"], { encoding: "utf8", timeout: 5000, windowsHide: true });
-  return !result.error && result.status === 0;
+function commandVersion(command: string) {
+  return executableVersion(command, "-version");
 }
 
 function findExecutable(root: string, name: string): string {

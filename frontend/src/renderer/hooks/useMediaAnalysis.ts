@@ -17,7 +17,7 @@ export function useMediaAnalysis(inputPath: string, requestRevision: number, set
       setAnalyzing(true);
       setAnalysisError("");
       try {
-        const result = await window.subtitler.analyzeMedia(inputPath);
+        const result = await window.subtitler.analyzeMedia(inputPath, "input");
         if (cancelled) return;
         setAnalysis(result);
         setCoreSettings((current) => {

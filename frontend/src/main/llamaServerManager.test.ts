@@ -81,9 +81,9 @@ describe("llama server manager", () => {
     expect(findLlamaServerExe(root)).toBe(server);
   });
 
-  it("reports not installed when executable is missing", () => {
+  it("reports not installed when executable is missing", async () => {
     const root = makeTempRoot();
-    const status = getManagedLlamaStatus(root, "vulkan", "b9670");
+    const status = await getManagedLlamaStatus(root, "vulkan", "b9670");
     expect(status).toMatchObject({
       backend: "vulkan",
       releaseTag: "b9670",
@@ -92,13 +92,13 @@ describe("llama server manager", () => {
     });
   });
 
-  it("detects current managed server state and previous install", () => {
+  it("detects current managed server state and previous install", async () => {
     const root = makeTempRoot();
     const previous = createManagedServer(root, "vulkan", "b9669");
     const current = createManagedServer(root, "vulkan", "b9670");
     fs.utimesSync(previous, new Date(Date.now() - 20_000), new Date(Date.now() - 20_000));
 
-    const state = getCurrentLlamaServerState(root, current);
+    const state = await getCurrentLlamaServerState(root, current);
 
     expect(state.managed).toBe(true);
     expect(state.backend).toBe("vulkan");
@@ -107,13 +107,13 @@ describe("llama server manager", () => {
     expect(state.previous?.serverPath).toBe(previous);
   });
 
-  it("reports manual server paths as valid but unmanaged", () => {
+  it("reports manual server paths as valid but unmanaged", async () => {
     const root = makeTempRoot();
     const manual = path.join(root, "manual", "llama-server.exe");
     fs.mkdirSync(path.dirname(manual), { recursive: true });
     fs.writeFileSync(manual, "");
 
-    const state = getCurrentLlamaServerState(root, manual);
+    const state = await getCurrentLlamaServerState(root, manual);
 
     expect(state.valid).toBe(true);
     expect(state.managed).toBe(false);
@@ -133,12 +133,12 @@ describe("llama server manager", () => {
     expect(fs.existsSync(managedLlamaInstallDir(root, "vulkan", "b9668"))).toBe(false);
   });
 
-  it("deletes only the selected managed backend installs", () => {
+  it("deletes only the selected managed backend installs", async () => {
     const root = makeTempRoot();
     createManagedServer(root, "vulkan", "b9670");
     const cuda = createManagedServer(root, "cuda-12", "b9670");
 
-    const status = deleteManagedLlamaBackend(root, "vulkan");
+    const status = await deleteManagedLlamaBackend(root, "vulkan");
 
     expect(status.installed).toBe(false);
     expect(fs.existsSync(managedLlamaInstallDir(root, "vulkan", "b9670"))).toBe(false);

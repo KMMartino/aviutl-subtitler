@@ -1,6 +1,6 @@
 import { ArrowUp, ArrowLeftRight, ChevronRight, FilePlus2, Film, FolderOpen, FolderOutput, Link2, MoreHorizontal, Plus, Trash2, X } from "lucide-react";
 import { useI18n } from "../i18n";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { CreatorProject, ProjectCatalog, ProjectResult, TranscriptPreview } from "../../shared/creatorProject";
 import { projectSourceRevision } from "../../shared/creatorProject";
 import { buildEditorialSources, pairEditorialRecording, setPairedAudioRole } from "../lib/editorialPairing";
@@ -27,7 +27,7 @@ type Props = {
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
-export default function CreatorWorkspace({ open, focusSection = null, project, suggestedName, disabled, selectedRecording, onClose, onProject, onSelect, onBusyChange, onResume }: Props) {
+function CreatorWorkspace({ open, focusSection = null, project, suggestedName, disabled, selectedRecording, onClose, onProject, onSelect, onBusyChange, onResume }: Props) {
   const { t, locale } = useI18n();
   const [catalog, setCatalog] = useState<ProjectCatalog | null>(null);
   const transcriptDialog = useRef<HTMLDialogElement>(null);
@@ -42,7 +42,7 @@ export default function CreatorWorkspace({ open, focusSection = null, project, s
   const [menuOpen, setMenuOpen] = useState(false);
   const [flash, setFlash] = useState<ProjectDrawerSection | null>(null);
   const [pairGameplay, setPairGameplay] = useState("");
-  useEffect(() => { void window.subtitler.projectCatalog().then(setCatalog).catch((error: unknown) => setError(String(error))); }, [project?.directory]);
+  useEffect(() => { if (!open) return; void window.subtitler.projectCatalog().then(setCatalog).catch((error: unknown) => setError(String(error))); }, [open, project?.directory]);
   useEffect(() => { if (transcript && !transcriptDialog.current?.open) transcriptDialog.current?.showModal(); }, [transcript]);
   useEffect(() => { onBusyChange(busy); return () => onBusyChange(false); }, [busy, onBusyChange]);
   useEffect(() => { setName(project?.name ?? ""); }, [project?.name]);
@@ -92,13 +92,14 @@ export default function CreatorWorkspace({ open, focusSection = null, project, s
   async function addSources() {
     const paths = await window.subtitler.chooseInputFiles();
     if (!paths?.length) return;
-    const candidates = await Promise.all(paths.map(async (path) => ({ path, analysis: await window.subtitler.analyzeMedia(path) })));
+    const candidates = await Promise.all(paths.map(async (path, index) => ({ path, analysis: await window.subtitler.analyzeMedia(path, "drawer-" + index) })));
     const sources = buildEditorialSources(candidates);
     if (sources.some((source) => !source.roleConfirmed)) throw new Error(t("project.ambiguous"));
     await saveSources([...(project?.recordings.map((recording) => recording.source) ?? []), ...sources]);
   }
   const openExisting = () => act(async () => { const directory = await window.subtitler.chooseDirectory(); if (directory) onProject(await window.subtitler.openProject(directory)); });
   const locked = disabled || busy;
+  if (!open && !busy) return <aside id={PROJECT_DRAWER_ID} className="project-drawer" aria-hidden="true" />;
   const recent = (catalog?.recent ?? []).filter((item) => item.directory !== project?.directory);
   const outputFolder = project
     ? project.outputDirectory || (project.recordings[0] ? joinPath(dirname(project.recordings[0].source.visualPath), basenameWithoutExt(project.recordings[0].source.visualPath)) : t("project.besideMedia"))
@@ -178,7 +179,7 @@ export default function CreatorWorkspace({ open, focusSection = null, project, s
             <div className="drawer-actions">
               <button type="button" className="drawer-btn" disabled={locked} onClick={() => void act(async () => onProject(await window.subtitler.createProject(t("project.untitled"))))}><Plus size={13} />{t("project.new")}</button>
               <button type="button" className="drawer-btn" disabled={locked} onClick={() => void openExisting()}><FolderOpen size={13} />{t("project.open")}</button>
-              <button type="button" className="drawer-btn" onClick={() => void window.subtitler.openPath(project.directory)}><Film size={13} />{t("project.folder")}</button>
+              <button type="button" className="drawer-btn drawer-folder" onClick={() => void window.subtitler.openPath(project.directory)}><Film size={13} />{t("project.folder")}</button>
             </div>
           ) : (
             <div className="drawer-start">
@@ -187,8 +188,8 @@ export default function CreatorWorkspace({ open, focusSection = null, project, s
               <div className="drawer-actions">
                 <button type="button" className="drawer-btn primary-soft" disabled={locked} onClick={() => void act(async () => onProject(await window.subtitler.createProject(name || suggestedName || t("project.untitled"))))}><Plus size={13} />{t("project.new")}</button>
                 <button type="button" className="drawer-btn" disabled={locked} onClick={() => void openExisting()}><FolderOpen size={13} />{t("project.open")}</button>
-                <button type="button" className="drawer-btn" disabled={locked} onClick={() => void act(async () => { const directory = await window.subtitler.chooseDirectory(); if (directory) onProject(await window.subtitler.createProject(name || suggestedName || t("project.untitled"), directory)); })}>{t("project.newLocation")}</button>
-                <button type="button" className="drawer-btn" disabled={locked} onClick={() => void act(async () => { const directory = await window.subtitler.chooseDirectory(); if (directory) setCatalog(await window.subtitler.setProjectDirectory(directory)); })}>{t("project.defaultLocation")}</button>
+                <button type="button" className="drawer-btn drawer-secondary" disabled={locked} onClick={() => void act(async () => { const directory = await window.subtitler.chooseDirectory(); if (directory) onProject(await window.subtitler.createProject(name || suggestedName || t("project.untitled"), directory)); })}>{t("project.newLocation")}</button>
+                <button type="button" className="drawer-btn drawer-secondary" disabled={locked} onClick={() => void act(async () => { const directory = await window.subtitler.chooseDirectory(); if (directory) setCatalog(await window.subtitler.setProjectDirectory(directory)); })}>{t("project.defaultLocation")}</button>
               </div>
             </div>
           )}
@@ -210,7 +211,7 @@ export default function CreatorWorkspace({ open, focusSection = null, project, s
                 <small>{t("project.gameplay")}: <b>{fileName(pairGameplay)}</b></small>
                 <button type="button" className="ghost-link" disabled={locked} onClick={() => void act(async () => {
                   const facecam = await window.subtitler.chooseInputFile(); if (!facecam) return;
-                  const [gameAnalysis, faceAnalysis] = await Promise.all([window.subtitler.analyzeMedia(pairGameplay), window.subtitler.analyzeMedia(facecam)]);
+                  const [gameAnalysis, faceAnalysis] = await Promise.all([window.subtitler.analyzeMedia(pairGameplay, "drawer-game"), window.subtitler.analyzeMedia(facecam, "drawer-face")]);
                   await saveSources([...project.recordings.map((recording) => recording.source), pairEditorialRecording({ path: pairGameplay, analysis: gameAnalysis }, { path: facecam, analysis: faceAnalysis })]); setPairGameplay("");
                 })}>{t("project.chooseFace")}</button>
                 <button type="button" className="ghost-link muted" onClick={() => setPairGameplay("")}>{t("project.cancelPair")}</button>
@@ -289,3 +290,5 @@ export default function CreatorWorkspace({ open, focusSection = null, project, s
     {transcript && <dialog ref={transcriptDialog} onCancel={() => setTranscript(null)} className="creator-transcript" aria-label={t("project.transcript")}><div className="creator-toolbar"><strong>{t("project.transcript")}</strong><button autoFocus onClick={() => setTranscript(null)}>{t("project.closeTranscript")}</button></div><p>{transcript.source}</p>{transcript.segments.map((segment, index) => <p key={index}><small>{segment.start.toFixed(2)}–{segment.end.toFixed(2)}</small><br />{segment.text}</p>)}</dialog>}
   </>;
 }
+
+export default memo(CreatorWorkspace);

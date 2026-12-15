@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, Check, Flag, Scissors, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { SilenceCutCandidate, SilenceCutDecision } from "../lib/types";
 import { useI18n } from "../i18n";
 
@@ -27,8 +27,16 @@ export default function SilenceReviewScreen({ runId, reviewId, candidates, onSub
   const decided = Object.keys(decisions).length;
   const complete = decided === candidates.length;
 
-  useEffect(() => { void window.subtitler.getSilenceSource(runId).then((result) => setSourceUrl(result.url)).catch((error) => setPreviewError(String(error))); }, [runId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    let active = true;
+    setSourceUrl("");
+    void window.subtitler.getSilenceSource(runId).then(result => {
+      if (active) setSourceUrl(result.url);
+    }).catch(error => { if (active) setPreviewError(String(error)); });
+    return () => { active = false; };
+  }, [runId]);
+  useLayoutEffect(() => {
+    let active = true;
     setProxyUrls({ original: "", seam: "" });
     setPreviewError("");
     if (!fallback || !candidate) return;
@@ -36,10 +44,12 @@ export default function SilenceReviewScreen({ runId, reviewId, candidates, onSub
       window.subtitler.getSilenceProxy(runId, candidate.id, "original"),
       window.subtitler.getSilenceProxy(runId, candidate.id, "seam"),
     ]).then(([original, seam]) => {
+      if (!active) return;
       setProxyUrls({ original: original.url, seam: seam.url });
       const next = candidates[index + 1];
       if (next) void window.subtitler.prefetchSilenceProxies(runId, [next.id]);
-    }).catch((error) => setPreviewError(error instanceof Error ? error.message : String(error)));
+    }).catch((error) => { if (active) setPreviewError(error instanceof Error ? error.message : String(error)); });
+    return () => { active = false; };
   }, [candidate?.id, fallback, index, runId]);
 
   useEffect(() => {

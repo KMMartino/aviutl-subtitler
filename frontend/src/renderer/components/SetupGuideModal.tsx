@@ -100,7 +100,7 @@ export default function SetupGuideModal({
           </button>
         </div>
 
-        <div className="setup-modal-body">
+        <div className="setup-modal-body" key={step}>
           {step === 1 ? (
             <div className="setup-checklist">
               <div className="setup-check-row">
@@ -137,9 +137,9 @@ export default function SetupGuideModal({
                   {ffmpegReady ? <CheckCircle size={16} className="setup-ready" /> : <AlertTriangle size={16} className="setup-warning" />}
                   <div>
                     <strong>{t("setupGuide.ffmpeg")}</strong>
-                    <small>
+                    <small title={runtimeStatus?.ffmpeg.version}>
                       {ffmpegReady
-                        ? runtimeStatus?.ffmpeg.version || t("setupGuide.ready")
+                        ? runtimeStatus?.ffmpeg.version?.split(/\s+copyright\b/i)[0] || t("setupGuide.ready")
                         : runtimeStatus?.ffmpeg.error || t("setupGuide.missing")}
                     </small>
                   </div>
@@ -163,7 +163,7 @@ export default function SetupGuideModal({
                     <strong>{t("setupGuide.alignment")}</strong>
                     <small>
                       {alignmentReady
-                        ? t("setupGuide.ready")
+                        ? t("setupGuide.alignmentHelp")
                         : runtimeStatus?.alignment.error || t("setupGuide.missing")}
                     </small>
                   </div>
@@ -205,8 +205,6 @@ export default function SetupGuideModal({
                 </div>
                 {error && <div className="field-error" role="alert">{error}</div>}
               </div>
-
-              <hr className="section-divider" />
 
               <div className="setup-local-row">
                 <div>

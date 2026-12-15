@@ -23,7 +23,7 @@ declare global {
       chooseDirectory(): Promise<string | null>;
       chooseExecutable(): Promise<string | null>;
       filePath(file: File): string;
-      analyzeMedia(path: string): Promise<MediaAnalysis>;
+      analyzeMedia(path: string, slot?: string): Promise<MediaAnalysis>;
       listMediaLibraryRoots(): Promise<MediaLibraryRoot[]>;
       addMediaLibraryRoot(path: string): Promise<MediaLibraryRoot>;
       setMediaLibraryRootEnabled(rootId: string, enabled: boolean): Promise<MediaLibraryRoot>;

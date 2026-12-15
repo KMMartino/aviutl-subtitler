@@ -1,6 +1,6 @@
 import SourceUrlInput, { type SourceDownload } from "./SourceUrlInput";
 import { FileSearch, FileVideo, LoaderCircle } from "lucide-react";
-import { useState, type DragEvent } from "react";
+import { memo, useState, type DragEvent } from "react";
 import type { MediaAnalysis } from "../lib/types";
 import TooltipLabel from "./TooltipLabel";
 import { useI18n } from "../i18n";
@@ -22,7 +22,7 @@ type Props = {
   onAudioTrack(value: number): void;
 };
 
-export default function InputPanel(props: Props) {
+function InputPanel(props: Props) {
   const { t } = useI18n();
   const [dragging, setDragging] = useState(false);
   async function pickInput() {
@@ -109,3 +109,5 @@ function videoDescription(analysis: MediaAnalysis, t: T): string {
   const dimensions = analysis.width && analysis.height ? `${analysis.width}x${analysis.height}` : t("input.unknownSize");
   return `${analysis.videoCodec} | ${dimensions} | ${analysis.formatName || t("input.unknownFormat")}`;
 }
+
+export default memo(InputPanel);

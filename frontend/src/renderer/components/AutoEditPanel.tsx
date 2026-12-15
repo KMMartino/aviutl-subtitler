@@ -1,3 +1,4 @@
+import type { LogSource } from "../hooks/useBatchedLog";
 import {
   Check,
   ChevronDown,
@@ -12,7 +13,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { buildEditorialSources, setPairedAudioRole, type EditorialMediaCandidate } from "../lib/editorialPairing";
 import { buildCodexLoginCommand, defaultAutoEditExoPath } from "../lib/coreSetup";
 import { basename, sourceKey } from "../lib/autoEditDisplay";
@@ -53,11 +54,12 @@ type Props = {
   recordingIndex: number;
   recordingCount: number;
   historyCount: number;
-  logs: string;
-  elapsed: string;
+  logs: LogSource;
+  elapsed: React.ReactNode;
   canRun: boolean;
   blockedReason?: string;
   onChange(value: EditorialProjectRequest): void;
+  onTitle(title: string): void;
   onPrimarySource(path: string): void;
   onOutputExoPath(path: string): void;
   onResumeCheckpoint(path: string): void;
@@ -81,7 +83,7 @@ const PROVIDER_ORDER = [
   { key: "ffmpeg", label: "FFmpeg" },
 ] as const;
 
-export default function AutoEditPanel({
+function AutoEditPanel({
   value,
   outputExoPath,
   resumeCheckpoint,
@@ -102,6 +104,7 @@ export default function AutoEditPanel({
   canRun,
   blockedReason,
   onChange,
+  onTitle,
   onPrimarySource,
   onOutputExoPath,
   onResumeCheckpoint,
@@ -169,9 +172,7 @@ export default function AutoEditPanel({
     void window.subtitler.listEditorialGames().then((items) => {
       if (active) setGames(items);
     }).catch(() => undefined);
-    void window.subtitler.listEditorialCheckpoints().then((items) => {
-      if (active) setCheckpoints(items);
-    }).catch(() => undefined);
+
     return () => { active = false; };
   }, []);
 
@@ -205,20 +206,19 @@ export default function AutoEditPanel({
   // Whenever the selected recording changes (picked, dropped, swapped, or switched
   // in the project), follow its layout and look for a matching checkpoint.
   useEffect(() => {
-    if (!source) {
-      setMatchedCheckpoint(null);
-      return;
-    }
-    setSourceMode(source.mode);
-    if (resumeCheckpoint) return;
     let active = true;
     setMatchedCheckpoint(null);
-    void window.subtitler.findEditorialCheckpoint([source]).then(async (found) => {
-      if (!active || !found) return;
-      setMatchedCheckpoint(found);
+    if (source) setSourceMode(source.mode);
+    // Matching registers newly discovered checkpoints. Enumerate once afterwards.
+    void (async () => {
+      if (source && !resumeCheckpoint) {
+        const found = await window.subtitler.findEditorialCheckpoint([source]).catch(() => null);
+        if (!active) return;
+        setMatchedCheckpoint(found);
+      }
       const list = await window.subtitler.listEditorialCheckpoints();
       if (active) setCheckpoints(list);
-    }).catch(() => undefined);
+    })().catch(() => undefined);
     return () => { active = false; };
   }, [currentSourceKey]);
 
@@ -240,15 +240,14 @@ export default function AutoEditPanel({
     setBusy(true);
     setError("");
     try {
-      const candidates: EditorialMediaCandidate[] = [];
       const unique = Array.from(new Set(paths.filter(Boolean)));
-      for (const filePath of unique) {
-        const analysis = await window.subtitler.analyzeMedia(filePath);
+      const candidates: EditorialMediaCandidate[] = await Promise.all(unique.map(async (filePath, index) => {
+        const analysis = await window.subtitler.analyzeMedia(filePath, "auto-edit-" + index);
         if (!analysis.videoCodec || analysis.durationSeconds === null || analysis.durationSeconds <= 0) {
           throw new Error(t("editorial.badVideo", { path: filePath }));
         }
-        candidates.push({ path: filePath, analysis });
-      }
+        return { path: filePath, analysis };
+      }));
       if (!candidates.length) return;
 
       let sources: EditorialSourceSelection[];
@@ -350,7 +349,7 @@ export default function AutoEditPanel({
   async function pickGame(title: string) {
     const normalized = title.trim();
     if (!normalized) return;
-    onChange({ ...value, titleOrGame: normalized });
+    onTitle(normalized);
     setGameMenuOpen(false);
     try {
       const remembered = await window.subtitler.rememberEditorialGame(normalized);
@@ -492,7 +491,7 @@ export default function AutoEditPanel({
                       placeholder={t("autoEdit.gamePlaceholder")}
                       onFocus={() => setGameMenuOpen(true)}
                       onChange={(event) => {
-                        onChange({ ...value, titleOrGame: event.target.value });
+                        onTitle(event.target.value);
                         setGameMenuOpen(true);
                       }}
                       onKeyDown={(event) => {
@@ -761,3 +760,5 @@ export default function AutoEditPanel({
     </section>
   );
 }
+
+export default memo(AutoEditPanel);

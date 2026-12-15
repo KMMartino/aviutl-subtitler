@@ -327,7 +327,7 @@ function rewriteLegacyUserDataPaths(paths: RuntimePaths): void {
 }
 
 function migrateEditorialModels(paths: RuntimePaths): void {
-  const marker = path.join(paths.stateRoot, "editorial-gpt6-defaults-v1.json");
+  const marker = path.join(paths.stateRoot, "editorial-gpt6-defaults-v2.json");
   if (fs.existsSync(marker)) return;
   const file = workflowConfigPath("hosted-long-stream", paths);
   const config = validateWorkflowConfig(readRecoverableJson(file), "hosted-long-stream");
@@ -338,10 +338,11 @@ function migrateEditorialModels(paths: RuntimePaths): void {
     "gpt-5.6-sol": "gpt-6-sol",
   };
   if (editorial) {
-    for (const key of ["analysis_model", "director_model", "collection_model", "cutting_model", "escalation_model", "recommendation_model", "narration_model"]) {
+    for (const key of ["analysis_model", "director_model", "collection_model", "cutting_model", "escalation_model", "recommendation_model", "narration_model", "subtitle_cleanup_model"]) {
       const model = editorial[key];
       if (typeof model === "string" && replacements[model]) editorial[key] = replacements[model];
     }
+    if (!editorial.analysis_model) editorial.analysis_model = "gpt-6-luna";
     atomicWriteJson(file, config);
   }
   atomicWriteJson(marker, { complete: true });

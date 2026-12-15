@@ -42,6 +42,7 @@ describe("preload bridge contract", () => {
     ["getWorkflowConfig", "config:get", ["hosted"]],
     ["saveWorkflowConfig", "config:save", ["local", { alignment: { language: "ja" } }]],
     ["analyzeMedia", "media:analyze", ["C:\\media\\sample.mkv"]],
+    ["analyzeMedia", "media:analyze", ["C:\\media\\sample.mkv", "moments-video"]],
     ["chooseInputFiles", "dialog:input-files", ["C:\\media"]],
     ["preflightAutoEdit", "editorial:preflight", []],
     ["preflightAutoEdit", "editorial:preflight", [{ codexHome: "C:\\user\\.codex-subutl" }]],

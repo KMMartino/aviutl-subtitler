@@ -107,10 +107,15 @@ export class CreatorProjectStore {
     return this.persist(project);
   }
 
-  open(directory: string): CreatorProject {
+  private readManifest(directory: string): CreatorProject {
     const project = JSON.parse(fs.readFileSync(path.join(directory, manifestName), "utf8")) as CreatorProject;
     if (project.schemaVersion !== 1 || !project.id || !Array.isArray(project.recordings) || !Array.isArray(project.results)) throw new Error("Unsupported SubUtl project manifest.");
     project.directory = path.resolve(directory);
+    return project;
+  }
+
+  open(directory: string): CreatorProject {
+    const project = this.readManifest(directory);
     const recordings = inspectRecordings(project.recordings);
     const sourcesChanged = JSON.stringify(recordings) !== JSON.stringify(project.recordings);
     project.recordings = recordings;
@@ -124,9 +129,13 @@ export class CreatorProjectStore {
   }
 
   update(update: ProjectUpdate): CreatorProject {
-    const project = this.open(update.directory);
+    const project = this.readManifest(update.directory);
     if (project.revision !== update.revision) throw new Error("Project changed. Reopen it before saving.");
     if (project.results.some((result) => result.status === "running")) throw new Error("Wait for the active task before changing project sources.");
+    if ("titleOrGame" in update) {
+      project.editorial.titleOrGame = update.titleOrGame;
+      return this.persist(project);
+    }
     const paths = update.recordings.flatMap((recording) => [...new Set([recording.source.audioPath, recording.source.visualPath])].map((file) => path.resolve(file).toLowerCase()));
     if (new Set(paths).size !== paths.length) throw new Error("A source file is already in this project.");
     const ids = update.recordings.map((recording) => recording.id);

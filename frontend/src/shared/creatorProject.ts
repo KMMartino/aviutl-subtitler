@@ -39,7 +39,7 @@ export type CreatorProject = {
 export type ProjectSummary = Pick<CreatorProject, "name" | "directory" | "updatedAt">;
 export type ProjectCatalog = { defaultDirectory: string; recent: ProjectSummary[] };
 export type TranscriptPreview = { revision: string; source: string; segments: Array<{ start: number; end: number; text: string }> };
-export type ProjectUpdate = Pick<CreatorProject, "directory" | "revision" | "name" | "recordings" | "editorial" | "outputDirectory">;
+export type ProjectUpdate = { directory: string; revision: number; titleOrGame: string } | Pick<CreatorProject, "directory" | "revision" | "name" | "recordings" | "editorial" | "outputDirectory">;
 
 /** Ordered source contracts are the dependency edge for every generated result. */
 export function projectSourceRevision(project: Pick<CreatorProject, "recordings">, recordingId: string | null): string {

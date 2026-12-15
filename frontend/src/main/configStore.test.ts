@@ -23,7 +23,7 @@ describe("config store runtime paths", () => {
     }));
     ensureFrontendState(paths);
     const config = JSON.parse(fs.readFileSync(file, "utf8"));
-    expect(config.editorial).toEqual({ analysis_model: "gpt-6-luna", director_model: "gpt-6-sol", escalation_model: "gpt-6-sol", subtitle_cleanup_model: "gpt-5.6-luna" });
+    expect(config.editorial).toEqual({ analysis_model: "gpt-6-luna", director_model: "gpt-6-sol", escalation_model: "gpt-6-sol", subtitle_cleanup_model: "gpt-6-luna" });
     expect(config.cleanup.api_model).toBe("gpt-5.6-luna");
     config.editorial.director_model = "gpt-5.6-terra";
     fs.writeFileSync(file, JSON.stringify(config));

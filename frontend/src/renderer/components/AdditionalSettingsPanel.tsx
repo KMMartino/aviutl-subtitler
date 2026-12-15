@@ -57,15 +57,6 @@ export default function AdditionalSettingsPanel({
         <TooltipLabel text={t("additional.reviewCutsHelp")}>{t("additional.reviewCuts")}</TooltipLabel>
       </label>
       </div>
-      {cutEnabled && <>
-        {!renderCutVideo && frameRateMode === "possible-vfr" && <div className="local-blocking-alert local-advisory-alert" role="status">
-          <AlertTriangle size={18} /><span><strong>{t("additional.possibleVfr")}</strong><small>{t("additional.possibleVfrDetail")}</small></span>
-        </div>}
-        {!renderCutVideo && frameRateMode === "unknown" && hasVideo && <div className="local-blocking-alert local-advisory-alert" role="status">
-          <AlertTriangle size={18} /><span><strong>{t("additional.unknownFps")}</strong><small>{t("additional.unknownFpsDetail")}</small></span>
-        </div>}
-      </>}
-      {cutEnabled && hasVideo && encoderBlocked && <div className="local-blocking-alert" role="alert"><AlertTriangle size={18} /><span><strong>{encoderChecking ? t("additional.checkingEncoder") : encoder === "unconfigured" ? t("additional.chooseEncoder") : t("additional.encoderUnavailable")}</strong><button onClick={onConfigure}>{t("additional.openCutSettings")}</button></span></div>}
       <div className="additional-options-row">
       {supportsWorkflowFeature(workflow, "chapters") && <label className="check">
         <input disabled={disabled} type="checkbox" checked={additionalSettings.youtubeChapters} onChange={(event) => updateAdditional({ ...additionalSettings, youtubeChapters: event.target.checked })} />
@@ -78,6 +69,15 @@ export default function AdditionalSettingsPanel({
         </label>
       </>}
       </div>
+      {cutEnabled && <>
+        {!renderCutVideo && frameRateMode === "possible-vfr" && <div className="local-blocking-alert local-advisory-alert" role="status">
+          <AlertTriangle size={18} /><span><strong>{t("additional.possibleVfr")}</strong><small>{t("additional.possibleVfrDetail")}</small></span>
+        </div>}
+        {!renderCutVideo && frameRateMode === "unknown" && hasVideo && <div className="local-blocking-alert local-advisory-alert" role="status">
+          <AlertTriangle size={18} /><span><strong>{t("additional.unknownFps")}</strong><small>{t("additional.unknownFpsDetail")}</small></span>
+        </div>}
+      </>}
+      {cutEnabled && hasVideo && encoderBlocked && <div className="local-blocking-alert" role="alert"><AlertTriangle size={18} /><span><strong>{encoderChecking ? t("additional.checkingEncoder") : encoder === "unconfigured" ? t("additional.chooseEncoder") : t("additional.encoderUnavailable")}</strong><button onClick={onConfigure}>{t("additional.openCutSettings")}</button></span></div>}
     </div> : <div className="stack">
       <fieldset className="audio-track-choice" disabled={disabled || paired || !audioTracks.length}>
         <legend><TooltipLabel text={t("additional.trackTooltip")}>{t("additional.speechTrack")}</TooltipLabel></legend>

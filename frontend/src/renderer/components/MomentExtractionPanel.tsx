@@ -36,8 +36,8 @@ export default forwardRef<MomentExtractionHandle, Props>(function MomentExtracti
   useEffect(() => {
     let active = true;
     setAnalysis(null); setSpeechAnalysis(null);
-    if (sourcePath) void Promise.all([window.subtitler.analyzeMedia(sourcePath),
-      window.subtitler.analyzeMedia(facecamPath && speechSource === "facecam" ? facecamPath : sourcePath)])
+    if (sourcePath) void Promise.all([window.subtitler.analyzeMedia(sourcePath, "moments-video"),
+      window.subtitler.analyzeMedia(facecamPath && speechSource === "facecam" ? facecamPath : sourcePath, "moments-speech")])
       .then(([video, speech]) => { if (active) { setAnalysis(video); setSpeechAnalysis(speech); setAudioTrack((track) => track < speech.audioTracks.length ? track : 0); } })
       .catch((cause: unknown) => { if (active) setError(String(cause)); });
     return () => { active = false; };

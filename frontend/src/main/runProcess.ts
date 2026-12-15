@@ -5,7 +5,7 @@ import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import crypto from "node:crypto";
 import type { AutoEditProgress, BrollCandidate, BrollReviewDecision, RunEvent, RunRequest, SilenceCutDecision, SilenceCutCandidate } from "../renderer/lib/types";
 import { buildRunCommand, type AutoEditProviderPaths } from "./python";
-import { logStream } from "./logStream";
+import { batchLogs, logStream } from "./logStream";
 import type { RuntimePaths } from "./paths";
 
 type ActiveRun = {
@@ -21,13 +21,13 @@ type ActiveRun = {
 
 let activeRun: ActiveRun | null = null;
 
-export function startRun(window: BrowserWindow, paths: RuntimePaths, pythonPath: string, request: RunRequest, callbacks?: { onControlEvent?(event: RunEvent): void; onFinish?(runId: string, status: "complete" | "failed" | "cancelled"): void | Promise<void> }, providers?: AutoEditProviderPaths): { runId: string } {
+export function startRun(window: BrowserWindow, paths: RuntimePaths, pythonPath: string, request: RunRequest, callbacks?: { onControlEvent?(event: RunEvent): void; onFinish?(runId: string, status: "complete" | "failed" | "cancelled"): void | Promise<void> }, providers?: AutoEditProviderPaths, ffmpegBin?: string): { runId: string } {
   if (activeRun) {
     throw new Error("A run is already active");
   }
   const runId = crypto.randomUUID();
   const startedAtMs = Date.now();
-  const command = buildRunCommand(paths, pythonPath, request, providers);
+  const command = buildRunCommand(paths, pythonPath, request, providers, ffmpegBin);
   const child = spawn(command.command, command.args, {
     cwd: command.cwd,
     env: command.env,
@@ -61,27 +61,37 @@ export function startRun(window: BrowserWindow, paths: RuntimePaths, pythonPath:
   };
   emit(window, { type: "started", runId, commandPreview: command.preview, startedAt: new Date(startedAtMs).toISOString() });
 
+  const logs = batchLogs((type, text) => emit(window, { type, runId, text }));
   const stdout = logStream((line) => {
     if (command.autoEdit) {
       const progress = parseAutoEditProgress(line);
       if (progress) {
         if ("checkpoint" in progress) checkpointBound = true;
+        logs.flush();
         emit(window, { type: "auto-edit-progress", runId, progress });
-      } else emit(window, { type: "stdout", runId, text: line });
+      } else logs.write("stdout", line);
       return;
     }
-    handleStdoutLine(window, runId, line, callbacks?.onControlEvent);
-  });
-  const stderr = logStream((text) => emit(window, { type: "stderr", runId, text }));
+    if (!line.startsWith(controlPrefix)) return logs.write("stdout", line);
+    logs.flush();
+    handleControlLine(window, runId, line, callbacks?.onControlEvent);
+  }, { controlPrefix: command.autoEdit ? "{" : controlPrefix, write: text => logs.write("stdout", text) });
+  const writeError = (text: string) => logs.write("stderr", text);
+  const stderr = logStream(writeError, { controlPrefix: "", write: writeError });
   child.stdout.on("data", (data: Buffer) => stdout.write(data));
   child.stderr.on("data", (data: Buffer) => stderr.write(data));
+  const endLogs = () => {
+    stdout.end();
+    stderr.end();
+    logs.flush();
+  };
   child.on("error", (error) => {
+    endLogs();
     emit(window, { type: "error", runId, message: `Could not start workflow process: ${error.message}` });
     finish(null, null);
   });
   child.on("close", (code, signal) => {
-    stdout.end();
-    stderr.end();
+    endLogs();
     finish(code, signal);
   });
   return { runId };
@@ -182,14 +192,10 @@ function emit(window: BrowserWindow, event: RunEvent): void {
   }
 }
 
-function handleStdoutLine(window: BrowserWindow, runId: string, line: string, onControlEvent?: (event: RunEvent) => void): void {
-  const prefix = "@@SUBUTL_EVENT@@";
-  if (!line.startsWith(prefix)) {
-    emit(window, { type: "stdout", runId, text: line });
-    return;
-  }
+const controlPrefix = "@@SUBUTL_EVENT@@";
+function handleControlLine(window: BrowserWindow, runId: string, line: string, onControlEvent?: (event: RunEvent) => void): void {
   try {
-    const value = JSON.parse(line.slice(prefix.length)) as Record<string, unknown>;
+    const value = JSON.parse(line.slice(controlPrefix.length)) as Record<string, unknown>;
     let event: RunEvent;
     if (value.type === "silence-candidates" || value.type === "silence-review-required") {
       const candidates = validateCandidates(value.candidates);

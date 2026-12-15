@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld("subtitler", {
   chooseDirectory: () => ipcRenderer.invoke("dialog:directory"),
   chooseExecutable: () => ipcRenderer.invoke("dialog:executable"),
   filePath: (file: File) => webUtils.getPathForFile(file),
-  analyzeMedia: (path: string) => ipcRenderer.invoke("media:analyze", path),
+  analyzeMedia: (path: string, slot?: string) => slot === undefined ? ipcRenderer.invoke("media:analyze", path) : ipcRenderer.invoke("media:analyze", path, slot),
   listMediaLibraryRoots: () => ipcRenderer.invoke("library:list-roots"),
   addMediaLibraryRoot: (path: string) => ipcRenderer.invoke("library:add-root", path),
   setMediaLibraryRootEnabled: (rootId: string, enabled: boolean) => ipcRenderer.invoke("library:set-root-enabled", rootId, enabled),

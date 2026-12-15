@@ -27,6 +27,12 @@ const render = (props: Partial<Parameters<typeof CreatorWorkspace>[0]> = {}) => 
 );
 
 describe("project drawer", () => {
+  it("keeps creation and opening first, followed by location actions", () => {
+    expect(render({ project: null })).toMatch(/New project.*Open project.*Create at location….*Default location/s);
+    expect(render()).toMatch(/New project.*Open project.*Open project folder/s);
+    expect(render()).not.toContain("Create at location…");
+  });
+
   it("orders the current project, its recordings, recent projects, then run history", () => {
     const html = render();
     const positions = ['class="drawer-head"', 'aria-label="Recordings"', 'aria-label="Recent projects"', 'aria-label="Run history"'].map((marker) => html.indexOf(marker));
@@ -61,6 +67,7 @@ describe("project drawer", () => {
     const html = render({ open: false });
     expect(html).toContain('id="project-drawer"');
     expect(html).toContain('aria-hidden="true"');
+    expect(html).not.toContain("drawer-recording");
     expect(html).not.toMatch(/class="project-drawer open"/);
   });
 

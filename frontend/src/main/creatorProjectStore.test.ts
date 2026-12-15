@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreatorProjectStore } from "./creatorProjectStore";
 import { buildEditorialSources } from "../renderer/lib/editorialPairing";
 import { projectSourceRevision } from "../shared/creatorProject";
@@ -19,6 +19,21 @@ describe("creator projects", () => {
     const source = buildEditorialSources([{ path: path.join(root, "game.mp4"), analysis: { durationSeconds: 60, width: 1920, height: 1080, averageFrameRate: 60, nominalFrameRate: 60, frameRateMode: "reported-cfr", formatName: "mp4", videoCodec: "h264", thumbnailDataUrl: "", audioTracks: [] } }])[0];
     return store.update({ ...project, recordings: [{ id: "recording-1", source }] });
   }
+  it("saves a title without probing media and verifies each source once on full updates", () => {
+    const project = populated();
+    const media = project.recordings[0].source.visualPath;
+    const stat = vi.spyOn(fs, "statSync");
+    const write = vi.spyOn(fs, "writeFileSync");
+    try {
+      const saved = store.update({ directory: project.directory, revision: project.revision, titleOrGame: "New title" });
+      expect(saved.editorial.titleOrGame).toBe("New title");
+      expect(stat.mock.calls.filter(([file]) => file === media)).toHaveLength(0);
+      expect(write).toHaveBeenCalledTimes(2);
+      store.update(saved);
+      expect(stat.mock.calls.filter(([file]) => file === media)).toHaveLength(1);
+      expect(write).toHaveBeenCalledTimes(4);
+    } finally { stat.mockRestore(); write.mockRestore(); }
+  });
   it("deletes only the project folder and removes its recent entry", async () => {
     const project = populated();
     const external = project.recordings[0].source.visualPath;

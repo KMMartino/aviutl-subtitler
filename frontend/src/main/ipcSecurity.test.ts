@@ -19,6 +19,17 @@ describe("IPC security boundary", () => {
     expect(() => validateIpcArguments("library:list-assets", [{ analysisStatus: "anything" }])).toThrow();
   });
 
+  it("accepts scoped media probes and title-only revisions while rejecting malformed payloads", () => {
+    const title = { directory: "C:/Projects/game", revision: 3, titleOrGame: "" };
+    expect(() => validateIpcArguments("project:update", [title])).not.toThrow();
+    for (const invalid of [{ revision: "3" }, { recordings: [] }, { titleOrGame: 5 }, { titleOrGame: "x".repeat(20001) }]) {
+      expect(() => validateIpcArguments("project:update", [{ ...title, ...invalid }])).toThrow();
+    }
+    expect(() => validateIpcArguments("media:analyze", ["C:/game.mp4", "moments-video"])).not.toThrow();
+    expect(() => validateIpcArguments("media:analyze", ["C:/game.mp4", 2])).toThrow();
+    expect(() => validateIpcArguments("media:analyze", ["C:/game.mp4", "slot", "extra"])).toThrow();
+  });
+
   it("validates enums, paths, arity, and complete run requests", () => {
     expect(() => validateIpcArguments("llama:download", ["vulkan"])).not.toThrow();
     expect(() => validateIpcArguments("llama:download", ["metal"])).toThrow(/Invalid IPC/);

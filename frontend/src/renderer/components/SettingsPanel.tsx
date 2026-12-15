@@ -232,7 +232,7 @@ export default function SettingsPanel({
         </div>
       </div>
 
-      <div className="settings-body" role="tabpanel">
+      <div className="settings-body" key={activeTab} role="tabpanel">
         <fieldset className="settings-lock" disabled={runActive}>
           {activeTab === "runtime" && (
             <div className="settings-tab-content">
@@ -362,6 +362,7 @@ export default function SettingsPanel({
                     verification={hostedVerification}
                     verifying={verifyingHosted}
                     expanded={expansion.env}
+                    onOpenKeys={() => onTabChange("apiKeys")}
                     hideEnvSetup
                     onToggle={() => onToggleExpansion("env")}
                     onChange={onChange}
@@ -383,7 +384,6 @@ export default function SettingsPanel({
                 </div>
                 <LanguageSettingsSection value={appLocale} onChange={onAppLocale} />
               </section>
-              <hr className="section-divider" />
               <section className="settings-group">
                 <div className="appearance-row">
                   <div>

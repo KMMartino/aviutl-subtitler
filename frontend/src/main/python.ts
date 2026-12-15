@@ -2,7 +2,6 @@ import path from "node:path";
 import fs from "node:fs";
 import type { AutoEditSourceSpec, RunRequest } from "../renderer/lib/types";
 import type { RuntimePaths } from "./paths";
-import { managedFfmpegBinDir } from "./ffmpegManager";
 
 export type AutoEditProviderPaths = { envFile: string; codexHome?: string; ffmpeg?: string };
 
@@ -18,14 +17,13 @@ export function defaultPythonPath(paths: RuntimePaths): string {
   return fs.existsSync(venvPython) ? venvPython : "";
 }
 
-export function buildRunCommand(paths: RuntimePaths, pythonPath: string, request: RunRequest, providerPaths?: AutoEditProviderPaths): { command: string; args: string[]; preview: string; cwd: string; env: NodeJS.ProcessEnv; autoEdit?: boolean } {
+export function buildRunCommand(paths: RuntimePaths, pythonPath: string, request: RunRequest, providerPaths?: AutoEditProviderPaths, ffmpegBin?: string): { command: string; args: string[]; preview: string; cwd: string; env: NodeJS.ProcessEnv; autoEdit?: boolean } {
   const script = path.join(paths.bundledBackendRoot, "aviutl_subtitle.py");
   const env: NodeJS.ProcessEnv = { ...process.env, PYTHONUTF8: "1" };
   if (request.editorialProject || request.editorialCheckpoint) {
     const args = buildEditorialArgs(paths, request, providerPaths);
     return { command: pythonPath, args, preview: [pythonPath, ...args].map(quoteArg).join(" "), cwd: paths.bundledBackendRoot, env, autoEdit: true };
   }
-  const ffmpegBin = managedFfmpegBinDir(paths);
   if (ffmpegBin) {
     env.PATH = `${ffmpegBin}${path.delimiter}${env.PATH ?? ""}`;
   }

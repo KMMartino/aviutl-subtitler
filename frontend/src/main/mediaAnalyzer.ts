@@ -12,7 +12,7 @@ export const PROBE_OUTPUT_LIMIT = 2 * 1024 * 1024;
 export const THUMBNAIL_OUTPUT_LIMIT = 8 * 1024 * 1024;
 
 export async function analyzeMedia(inputPath: string, signal?: AbortSignal): Promise<MediaAnalysis> {
-  const data = JSON.parse(await runBounded(resolveFfmpegCommand("ffprobe"), [
+  const data = JSON.parse(await runBounded(await resolveFfmpegCommand("ffprobe"), [
     "-v", "error", "-show_entries", "format=duration,format_name:stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,sample_rate,channels,channel_layout:stream_tags=language,title",
     "-of", "json", inputPath,
   ], PROBE_OUTPUT_LIMIT, signal)) as ProbeData;
@@ -24,7 +24,7 @@ export async function analyzeMedia(inputPath: string, signal?: AbortSignal): Pro
   }));
   const averageFrameRate = parseFrameRate(video?.avg_frame_rate);
   const nominalFrameRate = parseFrameRate(video?.r_frame_rate);
-  const thumbnail = video ? await runBounded(resolveFfmpegCommand("ffmpeg"), [
+  const thumbnail = video ? await runBounded(await resolveFfmpegCommand("ffmpeg"), [
     "-v", "error", "-ss", "0", "-i", inputPath, "-map", "0:v:0", "-frames:v", "1",
     "-vf", "scale=1280:720:force_original_aspect_ratio=decrease", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
   ], THUMBNAIL_OUTPUT_LIMIT, signal, true).catch((error) => {
@@ -94,19 +94,77 @@ export function runBounded(command: string, args: string[], outputLimit: number,
   });
 }
 
+type Subscriber = { result: Promise<MediaAnalysis>; resolve(value: MediaAnalysis): void; reject(error: unknown): void };
+type AnalysisJob = {
+  path: string;
+  controller: AbortController;
+  subscribers: Map<string, Subscriber>;
+};
+
 export class MediaAnalysisCoordinator {
-  private current: AbortController | null = null;
-  async analyze(inputPath: string): Promise<MediaAnalysis> {
-    this.current?.abort();
-    const controller = new AbortController();
-    this.current = controller;
-    try {
-      return await analyzeMedia(inputPath, controller.signal);
-    } finally {
-      if (this.current === controller) this.current = null;
+  private readonly jobs = new Map<string, AnalysisJob>();
+  private readonly slots = new Map<string, AnalysisJob>();
+  private readonly queue = new Set<AnalysisJob>();
+  private running = 0;
+
+  analyze(path: string, slot = "input"): Promise<MediaAnalysis> {
+    const previous = this.slots.get(slot);
+    if (previous && previous.path !== path) this.release(slot, previous);
+    let job = this.jobs.get(path);
+    if (!job) {
+      job = { path, controller: new AbortController(), subscribers: new Map() };
+      this.jobs.set(path, job);
+      this.queue.add(job);
+    }
+    this.slots.set(slot, job);
+    const { subscribers } = job;
+    const existing = subscribers.get(slot);
+    if (existing) return existing.result;
+    let resolve!: Subscriber["resolve"];
+    let reject!: Subscriber["reject"];
+    const result = new Promise<MediaAnalysis>((accept, fail) => { resolve = accept; reject = fail; });
+    subscribers.set(slot, { result, resolve, reject });
+    this.pump();
+    return result;
+  }
+
+  private release(slot: string, job: AnalysisJob) {
+    job.subscribers.get(slot)?.reject(abortError());
+    job.subscribers.delete(slot);
+    this.slots.delete(slot);
+    if (!job.subscribers.size) {
+      this.jobs.delete(job.path);
+      this.queue.delete(job);
+      job.controller.abort();
     }
   }
-  cancel(): void { this.current?.abort(); this.current = null; }
+
+  private pump() {
+    for (const job of this.queue) {
+      if (this.running >= 2) break;
+      this.queue.delete(job);
+      this.running++;
+      void this.execute(job);
+    }
+  }
+
+  private async execute(job: AnalysisJob) {
+    try {
+      const result = await analyzeMedia(job.path, job.controller.signal);
+      for (const subscriber of job.subscribers.values()) subscriber.resolve(result);
+    } catch (error) {
+      for (const subscriber of job.subscribers.values()) subscriber.reject(error);
+    } finally {
+      if (this.jobs.get(job.path) === job) this.jobs.delete(job.path);
+      for (const slot of job.subscribers.keys()) this.slots.delete(slot);
+      this.running--;
+      this.pump();
+    }
+  }
+
+  cancel() {
+    for (const [slot, job] of this.slots) this.release(slot, job);
+  }
 }
 
 function abortError(): Error { return new DOMException("Media analysis was superseded", "AbortError"); }

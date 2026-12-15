@@ -390,7 +390,7 @@ class HostedEditorialStageExecutor:
         model_default, reasoning_key, reasoning_default = {
             "analysis": ("gpt-6-luna", "reasoning_effort", "medium"),
             "director": ("gpt-6-sol", "director_reasoning_effort", "low"),
-            "subtitle_cleanup": ("gpt-5.6-luna", "subtitle_cleanup_reasoning_effort", "low"),
+            "subtitle_cleanup": ("gpt-6-luna", "subtitle_cleanup_reasoning_effort", "low"),
         }[role]
         config = json.loads(json.dumps(getattr(self, "config", {})))
         editorial = config.get("editorial") or {}

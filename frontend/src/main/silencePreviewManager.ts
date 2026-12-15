@@ -38,14 +38,24 @@ export class SilencePreviewManager {
   constructor(private readonly cacheRoot: string) {}
 
   initialize(): void {
-    fs.rmSync(this.cacheRoot, { recursive: true, force: true });
-    fs.mkdirSync(this.cacheRoot, { recursive: true });
+
     protocol.handle(SILENCE_MEDIA_SCHEME, (request) => {
       const token = new URL(request.url).pathname.replace(/^\//, "");
       const file = this.files.get(token);
       if (!file || !fs.existsSync(file)) return new Response("Not found", { status: 404 });
       return streamMediaFile(file, request);
     });
+  }
+
+  async cleanupStale(): Promise<void> {
+    const entries = await fs.promises.readdir(this.cacheRoot, { withFileTypes: true }).catch(error => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    for (const entry of entries) {
+      if (this.runs.has(entry.name)) continue;
+      await fs.promises.rm(path.join(this.cacheRoot, entry.name), { recursive: true, force: true });
+    }
   }
 
   registerRun(runId: string, request: RunRequest): void {
@@ -216,7 +226,7 @@ function streamMediaFile(file: string, request: Request): Response {
 }
 
 async function generateProxy(request: RunRequest, candidate: SilenceCutCandidate, variant: PreviewVariant, output: string, children: Set<ChildProcessWithoutNullStreams>): Promise<void> {
-  const ffmpeg = resolveFfmpegCommand("ffmpeg");
+  const ffmpeg = await resolveFfmpegCommand("ffmpeg");
   const contextStart = Math.max(0, candidate.cutStart - 2);
   const contextEnd = candidate.cutEnd + 2;
   const videoFilter = `fps=${request.silencePreviewFps},scale=-2:${request.silencePreviewHeight}:force_original_aspect_ratio=decrease`;
@@ -247,7 +257,7 @@ async function generateBrollProxy(
   output: string,
   children: Set<ChildProcessWithoutNullStreams>,
 ): Promise<void> {
-  const ffmpeg = resolveFfmpegCommand("ffmpeg");
+  const ffmpeg = await resolveFfmpegCommand("ffmpeg");
   const duration = Math.min(15, Math.max(1, (candidate.sourceEndSec ?? candidate.sourceStartSec + 5) - candidate.sourceStartSec));
   const filter = `fps=${request.silencePreviewFps},scale=-2:${request.silencePreviewHeight}:force_original_aspect_ratio=decrease`;
   await runFfmpeg(

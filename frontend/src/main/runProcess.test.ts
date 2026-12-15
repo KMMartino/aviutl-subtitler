@@ -52,6 +52,40 @@ function setPlatform(value: NodeJS.Platform): void {
 }
 
 describe("workflow process lifecycle", () => {
+  it("batches a burst before IPC and preserves stream order and carriage returns", () => {
+    vi.useFakeTimers();
+    const child = new FixtureChild();
+    mocks.spawn.mockReturnValue(child);
+    const send = vi.fn();
+    startRun(fixtureWindow(send) as never, {} as never, "python.exe", {} as never);
+    const burst = "進捗\r100%\n".repeat(1000);
+    child.stdout.emit("data", Buffer.from(burst));
+    expect(send).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(40);
+    expect(send).toHaveBeenCalledTimes(2);
+    child.stderr.emit("data", Buffer.from("warning\n"));
+    child.stdout.emit("data", Buffer.from("finished"));
+    child.emit("close", 0, null);
+    expect(send.mock.calls.slice(1).map(([, event]) => [event.type, event.text])).toEqual([
+      ["stdout", burst], ["stderr", "warning\n"], ["stdout", "finished"], ["exit", undefined],
+    ]);
+    vi.useRealTimers();
+  });
+
+  it("keeps partial lines and UTF-8 in order across pipes", () => {
+    const child = new FixtureChild();
+    mocks.spawn.mockReturnValue(child);
+    const send = vi.fn();
+    startRun(fixtureWindow(send) as never, {} as never, "python.exe", {} as never);
+    for (const byte of Buffer.from("準備\r")) child.stdout.emit("data", Buffer.from([byte]));
+    child.stderr.emit("data", Buffer.from("warning"));
+    child.stdout.emit("data", Buffer.from("done\n"));
+    child.emit("close", 0, null);
+    expect(send.mock.calls.slice(1, -1).map(([, event]) => [event.type, event.text])).toEqual([
+      ["stdout", "準備\r"], ["stderr", "warning"], ["stdout", "done\n"],
+    ]);
+  });
+
   it("emits clean complete lines and flushes the last stderr message before exit", () => {
     const child = new FixtureChild();
     mocks.spawn.mockReturnValue(child);
@@ -61,7 +95,7 @@ describe("workflow process lifecycle", () => {
     child.stderr.emit("data", Buffer.from("last error"));
     child.emit("close", 1, null);
     const events = send.mock.calls.map((call) => call[1]);
-    expect(events.filter((event) => event.type === "stderr").map((event) => event.text)).toEqual(["警告\n", "last error"]);
+    expect(events.filter((event) => event.type === "stderr").map((event) => event.text)).toEqual(["警告\nlast error"]);
     expect(events.at(-1).type).toBe("exit");
   });
 

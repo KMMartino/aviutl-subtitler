@@ -1,3 +1,5 @@
+import { ElapsedTime } from "./components/ElapsedTime";
+import { useStableEvent } from "./hooks/useStableEvent";
 import { History } from "lucide-react";
 import MomentExtractionPanel, { type MomentDraft, type MomentExtractionHandle } from "./components/MomentExtractionPanel";
 import type { SourceDownload } from "./components/SourceUrlInput";
@@ -28,13 +30,13 @@ import { speechPath } from "../shared/creatorProject";
 import type { CreatorProject, ProjectResult } from "../shared/creatorProject";
 import { buildEditorialSources } from "./lib/editorialPairing";
 import { recordingIdsFor, upsertRecordings } from "./lib/projectRecordings";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Sidebar, { type SidebarDestination } from "./components/Sidebar";
 import SetupGuideModal from "./components/SetupGuideModal";
 import AutoEditPanel, { type AutoEditStageMap } from "./components/AutoEditPanel";
 import InputPanel from "./components/InputPanel";
 import SettingsPanel, { type SettingsTab } from "./components/SettingsPanel";
-import GlossaryPanel from "./components/GlossaryPanel";
+import GlossaryPanel, { parseGlossary, serializeGlossary } from "./components/GlossaryPanel";
 import RunPanel from "./components/RunPanel";
 import LogViewer from "./components/LogViewer";
 import OutputPanel from "./components/OutputPanel";
@@ -52,7 +54,7 @@ import { useHostedModels } from "./hooks/useHostedModels";
 import { useLocalModels } from "./hooks/useLocalModels";
 import { useManagedLlama as useManagedLlamaController } from "./hooks/useManagedLlama";
 import { useRuntimeSetup } from "./hooks/useRuntimeSetup";
-import { clampResize, resizeFromKey } from "./lib/resizeInteraction";
+import { startResize, resizeFromKey } from "./lib/resizeInteraction";
 import { defaultSettingsExpansion, updateSettingsExpansion, workflowFamily, type SettingsExpansionByFamily } from "./lib/settingsExpansion";
 import { useI18n } from "./i18n";
 
@@ -103,32 +105,81 @@ export default function App() {
   }, []);
   useEffect(() => window.subtitler.onYtDlpOutdated(() => setYtDlpOutdated(true)), []);
 
-  function changeEditorialProject(value: EditorialProjectRequest) {
-    setEditorialProject(value);
-    const current = creatorProjectRef.current;
-    const directory = current?.directory;
-    if (!current || !directory) return;
-    // Auto-Edit works on one recording at a time: upsert it into the project rather
-    // than replacing the project's recordings, and keep it selected.
-    const ids = recordingIdsFor(current.recordings, value.sources, () => crypto.randomUUID());
-    if (ids[0]) setCreatorRecordingId(ids[0]);
+  const titleTimer = useRef<number | null>(null);
+  const pendingTitle = useRef<{ directory: string; titleOrGame: string } | null>(null);
+  const saving = useRef(false);
+  const saveFailed = useRef(false);
+  const enqueueSave = useCallback((directory: string, update: (project: CreatorProject) => Promise<CreatorProject>) => {
+    saving.current = true;
+    saveFailed.current = false;
     setProjectSaving(true);
-    projectSaveQueue.current = projectSaveQueue.current.then(async () => {
+    const pending = projectSaveQueue.current.then(async () => {
       const project = creatorProjectRef.current;
       if (!project || project.directory !== directory) return;
+      const saved = await update(project);
+      if (creatorProjectRef.current?.directory !== directory) return;
+      creatorProjectRef.current = saved;
+      setCreatorProject(saved);
+    }).catch((error: unknown) => { saveFailed.current = true; setNotice(String(error)); });
+    projectSaveQueue.current = pending;
+    void pending.finally(() => {
+      if (pending === projectSaveQueue.current) {
+        saving.current = false;
+        setProjectSaving(false);
+      }
+    });
+  }, []);
+
+  const flushTitle = useCallback(() => {
+    if (titleTimer.current !== null) window.clearTimeout(titleTimer.current);
+    titleTimer.current = null;
+    const draft = pendingTitle.current;
+    pendingTitle.current = null;
+    if (draft) enqueueSave(draft.directory, project =>
+      window.subtitler.updateProject({ ...draft, revision: project.revision }));
+  }, [enqueueSave]);
+
+  const changeTitle = useCallback((titleOrGame: string) => {
+    setEditorialProject(value => ({ ...value, titleOrGame }));
+    const project = creatorProjectRef.current;
+    if (!project) return;
+    pendingTitle.current = { directory: project.directory, titleOrGame };
+    if (titleTimer.current !== null) window.clearTimeout(titleTimer.current);
+    titleTimer.current = window.setTimeout(flushTitle, 350);
+  }, [flushTitle]);
+
+  useEffect(() => {
+    const close = (event: BeforeUnloadEvent) => {
+      flushTitle();
+      if (!saving.current) return;
+      event.preventDefault();
+      event.returnValue = false;
+      void projectSaveQueue.current.then(() => { if (!saveFailed.current) window.close(); });
+    };
+    window.addEventListener("beforeunload", close);
+    return () => window.removeEventListener("beforeunload", close);
+  }, [flushTitle]);
+
+  const changeEditorialProject = useCallback((value: EditorialProjectRequest) => {
+    setEditorialProject(value);
+    const current = creatorProjectRef.current;
+    if (!current) return;
+    // A full source update already contains the latest title.
+    pendingTitle.current = null;
+    const ids = recordingIdsFor(current.recordings, value.sources, () => crypto.randomUUID());
+    if (ids[0]) setCreatorRecordingId(ids[0]);
+    enqueueSave(current.directory, project => {
       const recordings = upsertRecordings(project.recordings, value.sources, ids);
-      const saved = await window.subtitler.updateProject({ ...project, recordings, editorial: value });
-      creatorProjectRef.current = saved; setCreatorProject(saved);
-    }).catch((error: unknown) => setNotice(String(error)));
-    const pending = projectSaveQueue.current;
-    void pending.finally(() => { if (pending === projectSaveQueue.current) setProjectSaving(false); });
-  }
+      return window.subtitler.updateProject({ ...project, recordings, editorial: value });
+    });
+  }, [enqueueSave]);
 
   const [creatorRecordingId, setCreatorRecordingId] = useState("");
   const [projectDrawerOpen, setProjectDrawerOpen] = useState(false);
   const [projectDrawerSection, setProjectDrawerSection] = useState<ProjectDrawerSection | null>(null);
   const closeProjectDrawer = useCallback(() => setProjectDrawerOpen(false), []);
   function openProjectDrawer(section: ProjectDrawerSection | null = null) {
+    flushTitle();
     setProjectDrawerSection(section);
     setProjectDrawerOpen(true);
   }
@@ -139,6 +190,7 @@ export default function App() {
     return recording ? [recording.source] : [];
   }
   function receiveProject(project: CreatorProject | null) {
+    saveFailed.current = false;
     creatorProjectRef.current = project;
     setCreatorProject(project);
     if (project) {
@@ -180,7 +232,7 @@ export default function App() {
   const [, setEditorialCutApplication] = useState<EditorialCutApplicationResult | null>(null);
   const [managedDeleteAction, setManagedDeleteAction] = useState("");
   const [pathStatus, setPathStatus] = useState<Record<string, PathStatus>>({});
-  const [glossary, setGlossary] = useState("");
+  const [glossary, setGlossary] = useState(() => parseGlossary(""));
   const { logs, append: appendLog, replace: replaceLogs, clear: clearLogs } = useBatchedLog();
   const [acquiringSource, setAcquiringSource] = useState(false);
   const [runState, setRunState] = useState<RunState>("idle");
@@ -402,11 +454,7 @@ export default function App() {
     void refreshManagedLlama(settings.llamaBackend, undefined);
   }, [settings?.llamaBackend, workflow]);
 
-  useEffect(() => {
-    if ((runState !== "running" && runState !== "reviewing") || !startedAt) return;
-    const timer = window.setInterval(() => setElapsedMs(Date.now() - startedAt), 500);
-    return () => window.clearInterval(timer);
-  }, [runState, startedAt]);
+
 
   useEffect(() => {
     if (!notice) return;
@@ -434,13 +482,13 @@ export default function App() {
         setOutputPath(defaultOutputPath(appState.settings.lastInputPath, appState.settings.selectedWorkflow));
         setSidecarDir(appState.settings.lastSidecarDir || defaultSidecarDir(appState.settings.lastInputPath));
       }
-      setGlossary(await window.subtitler.readGlossary());
+      setGlossary(parseGlossary(await window.subtitler.readGlossary()));
     } catch (error) {
       setStartupError(error instanceof Error ? error.message : String(error));
     }
   }
 
-  async function saveSettings(next = settings, showNotice = true) {
+  async function saveSettings(next = settings, showNotice = false) {
     if (!next) return;
     try {
       await window.subtitler.saveAppSettings({ ...next, lastSidecarDir: sidecarDir });
@@ -450,7 +498,7 @@ export default function App() {
     }
   }
 
-  async function persistWorkflowSettings(showNotice = true) {
+  async function persistWorkflowSettings(showNotice = false) {
     if (!settings || !configs || !coreSettings) return;
     const workflowConfig = applyCoreSettings(configs[workflow], coreSettings, workflow);
     if (JSON.stringify(workflowConfig) === JSON.stringify(configs[workflow])) {
@@ -462,17 +510,17 @@ export default function App() {
     if (showNotice) setNotice(t("notice.settingsSaved"));
   }
 
-  async function saveGlossary() {
-    await window.subtitler.saveGlossary(glossary);
+  const saveGlossary = useStableEvent(async () => {
+    await window.subtitler.saveGlossary(serializeGlossary(glossary));
     setNotice(t("notice.glossarySaved"));
-  }
+  });
 
-  async function importGlossary() {
+  const importGlossary = useCallback(async () => {
     const imported = await window.subtitler.importGlossary();
     if (imported === null) return;
-    setGlossary(imported);
+    setGlossary(parseGlossary(imported));
     setNotice(t("notice.glossaryImported"));
-  }
+  }, [t]);
 
   async function refreshPathStatus(core: CoreWorkflowSettings) {
     const request = ++pathRequest.current;
@@ -494,9 +542,10 @@ export default function App() {
     if (!settings) return;
     if (settings.selectedWorkflow !== "hosted-long-stream") lastSubtitleWorkflow.current = settings.selectedWorkflow;
     if (nextWorkflow !== "hosted-long-stream") lastSubtitleWorkflow.current = nextWorkflow;
+    flushTitle();
     if (creatorProject) {
       const recording = creatorProject.recordings.find((recording) => recording.id === creatorRecordingId) ?? creatorProject.recordings[0];
-      setEditorialProject({ ...creatorProject.editorial, sources: editorialSourcesFor(creatorProject, recording?.id ?? "", nextWorkflow) });
+      setEditorialProject({ ...creatorProject.editorial, titleOrGame: saving.current ? editorialProject.titleOrGame : creatorProject.editorial.titleOrGame, sources: editorialSourcesFor(creatorProject, recording?.id ?? "", nextWorkflow) });
       if (recording) { setCreatorRecordingId(recording.id); handleInput(nextWorkflow === "hosted-long-stream" ? recording.source.visualPath : speechPath(recording.source)); }
     }
     const next = { ...settings, selectedWorkflow: nextWorkflow };
@@ -524,8 +573,11 @@ export default function App() {
 
   async function resumeProjectResult(result: ProjectResult) {
     if (!creatorProject || !settings || !configPaths) return;
+    flushTitle();
+    await projectSaveQueue.current;
+    if (saveFailed.current) return;
     setWorkflow(result.workflow);
-    clearLogs(); setRunState("running"); setElapsedMs(0);
+    clearLogs(); setRunState("running"); setStartedAt(null); setElapsedMs(0);
     try {
       const started = await window.subtitler.startRun({
         creatorProjectDirectory: creatorProject.directory, creatorResumeResultId: result.id,
@@ -541,6 +593,9 @@ export default function App() {
 
   async function startRun(overrideResumeCheckpoint?: string) {
     if (!settings || !configPaths || !coreSettings) return;
+    flushTitle();
+    await projectSaveQueue.current;
+    if (saveFailed.current) return;
     const resumeCkpt = overrideResumeCheckpoint ?? editorialResumeCheckpoint;
     downloadCancelled.current = false;
     try {
@@ -550,7 +605,7 @@ export default function App() {
       let runOutputPath = outputPath;
       let runSidecarDir = sidecarDir;
       if (downloadRequested) {
-        clearLogs(); setRunState("running"); setElapsedMs(0); setActiveRunId("");
+        clearLogs(); setRunState("running"); setStartedAt(null); setElapsedMs(0); setActiveRunId("");
         setDownloading(true); setAcquiringSource(true); setDownloadProgress(null); downloadCancelled.current = false;
         try {
           await projectSaveQueue.current;
@@ -582,7 +637,7 @@ export default function App() {
       }
       if (extraction && runMomentSpec) {
         await persistWorkflowSettings(false);
-        clearLogs(); setRunState("running"); setElapsedMs(0); setMomentOutput("");
+        clearLogs(); setRunState("running"); setStartedAt(null); setElapsedMs(0); setMomentOutput("");
         const output = runMomentSpec.sourcePath.replace(/\.[^\\/.]+$/, "") + `.moments-${Date.now()}.json`;
         const result = await window.subtitler.startRun({
           workflow: "hosted-long-stream", moments: runMomentSpec, inputPath: runMomentSpec.sourcePath, outputPath: output,
@@ -596,7 +651,7 @@ export default function App() {
       if (reviewedEditorialProject) {
         clearLogs();
         setRunState("running");
-        setElapsedMs(0);
+        setStartedAt(null); setElapsedMs(0);
         setEditorialCutApplication(null);
         const result = await window.subtitler.applyReviewedEditorialCuts(reviewedEditorialProject);
         setEditorialCutApplication(result);
@@ -623,7 +678,7 @@ export default function App() {
       }
       clearLogs();
       setRunState("running");
-      setElapsedMs(0);
+      setStartedAt(null); setElapsedMs(0);
       const result = await window.subtitler.startRun({
         creatorProjectDirectory: !resumeCkpt && !editorialExtensionCheckpoint && (!autoEditMode || !customAutoEditOutput) ? project?.directory : undefined,
         creatorRecordingId: !editorialMapEnabled ? project?.recordings.find((recording) => speechPath(recording.source) === runInputPath)?.id : undefined,
@@ -822,44 +877,6 @@ export default function App() {
     }
   }
 
-  function startColumnResize(event: PointerEvent<HTMLDivElement>) {
-    const container = event.currentTarget.parentElement;
-    if (!container) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const rect = container.getBoundingClientRect();
-    const move = (moveEvent: globalThis.PointerEvent) => {
-      const percent = ((moveEvent.clientX - rect.left) / rect.width) * 100;
-      setInputWidth(clampResize(percent, 38, 72));
-    };
-    const stop = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop, { once: true });
-    window.addEventListener("pointercancel", stop, { once: true });
-  }
-
-  function startLogResize(event: PointerEvent<HTMLDivElement>) {
-    const container = event.currentTarget.parentElement;
-    if (!container) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const rect = container.getBoundingClientRect();
-    const move = (moveEvent: globalThis.PointerEvent) => {
-      const percent = ((rect.bottom - moveEvent.clientY) / rect.height) * 100;
-      setLogsHeight(clampResize(percent, 14, 48));
-    };
-    const stop = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop, { once: true });
-    window.addEventListener("pointercancel", stop, { once: true });
-  }
-
   function resizeWithKeyboard(event: KeyboardEvent<HTMLDivElement>, value: number, orientation: "vertical" | "horizontal", minimum: number, maximum: number, update: (next: number) => void) {
     const next = resizeFromKey(value, event.key, orientation, minimum, maximum, event.shiftKey);
     if (next === null) return;
@@ -867,7 +884,36 @@ export default function App() {
     update(next);
   }
 
-  const elapsed = useMemo(() => formatElapsed(elapsedMs), [elapsedMs]);
+  const ticking = runState === "running" || runState === "reviewing";
+  const elapsed = useMemo(() => <ElapsedTime startedAt={ticking ? startedAt : null} elapsedMs={elapsedMs} />, [ticking, startedAt, elapsedMs]);
+  const selectSidebar = useStableEvent(handleSidebarSelect);
+  const toggleDrawer = useStableEvent(() => projectDrawerOpen ? closeProjectDrawer() : openProjectDrawer());
+  const showSetup = useCallback(() => setSetupGuideOpen(true), []);
+  const resumeResult = useStableEvent(resumeProjectResult);
+  const acceptProject = useStableEvent(receiveProject);
+  const selectRecording = useStableEvent(selectProjectRecording);
+  const selectInput = useStableEvent(handleInput);
+  const selectSubtitle = useStableEvent((path: string) => {
+    setSubtitleDownload(value => ({ ...value, url: "" }));
+    handleInput(path);
+  });
+  const selectTrack = useCallback((audioTrack: number) => setCoreSettings(current => current && { ...current, audioTrack }), []);
+  const resumeEdit = useStableEvent(resumePausedAutoEdit);
+  const updateEnv = useStableEvent(applyEnvStatus);
+  const showRuntime = useCallback(() => { setSettingsTab("runtime"); setView("settings"); }, []);
+  const previousRecording = useStableEvent(() => stepProjectRecording(-1));
+  const nextRecording = useStableEvent(() => stepProjectRecording(1));
+  const showDrawer = useStableEvent(openProjectDrawer);
+  const configure = useStableEvent(() => {
+    setSettingsTab(missingHostedKey ? "apiKeys" : "runtime");
+    setView("settings");
+  });
+  const run = useStableEvent(() => void startRun());
+  const cancel = useStableEvent(() => void cancelRun());
+  const changeWorkflow = useStableEvent(setWorkflow);
+  const showModels = useCallback(() => { setSettingsTab("models"); setView("settings"); }, []);
+  const configureSilence = useStableEvent(openCutSilenceSettings);
+
   if (startupError) {
     return <div className="loading" role="alert"><p>{t("shell.startupError")}</p><p>{startupError}</p><button onClick={() => void loadInitialState()}>{t("shell.tryAgain")}</button><button onClick={async () => { await window.subtitler.resetAppState(); await loadInitialState(); }}>{t("shell.resetSettings")}</button></div>;
   }
@@ -908,13 +954,11 @@ export default function App() {
         projectPath={creatorProject?.directory}
         projectPanelOpen={projectDrawerOpen}
         taskRunning={runState === "running" || runState === "reviewing"}
-        locale={settings.appLocale}
         setupIncomplete={coreSetup.attentionNeeded}
         disabled={busySwitching}
-        onSelect={handleSidebarSelect}
-        onToggleProjectPanel={() => (projectDrawerOpen ? closeProjectDrawer() : openProjectDrawer(null))}
-        onOpenSetupGuide={() => setSetupGuideOpen(true)}
-        onLocale={(appLocale) => updateMachineSettings({ appLocale })}
+        onSelect={selectSidebar}
+        onToggleProjectPanel={toggleDrawer}
+        onOpenSetupGuide={showSetup}
       />
 
       <main className={view === "main" ? (autoEditMode ? "app-content auto-edit-app" : extraction ? "app-content creator-app moments-app" : "app-content creator-app") : "app-content"}>
@@ -941,13 +985,13 @@ export default function App() {
           focusSection={projectDrawerSection}
           suggestedName={inputPath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "")}
           onClose={closeProjectDrawer}
-          onResume={resumeProjectResult}
+          onResume={resumeResult}
           onBusyChange={setAcquiringSource}
           project={creatorProject}
           selectedRecording={creatorRecordingId}
           disabled={busySwitching}
-          onProject={receiveProject}
-          onSelect={selectProjectRecording}
+          onProject={acceptProject}
+          onSelect={selectRecording}
         />
 
         {libraryVisited && <div className="library-host" hidden={view !== "library"}><MediaLibraryScreen /></div>}
@@ -957,7 +1001,7 @@ export default function App() {
             <SettingsPanel
               activeTab={settingsTab}
               onTabChange={setSettingsTab}
-              momentAnalysisModel={extraction ? String(configs?.["hosted-long-stream"].editorial?.analysis_model ?? "gpt-5.6-luna") : undefined}
+              momentAnalysisModel={extraction ? String(configs?.["hosted-long-stream"].editorial?.analysis_model ?? "gpt-6-luna") : undefined}
               workflow={workflow}
               appLocale={settings.appLocale}
               theme={settings.theme}
@@ -1003,7 +1047,7 @@ export default function App() {
               }))}
               onAppLocale={(appLocale) => updateMachineSettings({ appLocale })}
               onTheme={(theme) => updateMachineSettings({ theme })}
-              onOpenSetupGuide={() => setSetupGuideOpen(true)}
+              onOpenSetupGuide={showSetup}
               onChange={setCoreSettings}
               onPythonPath={(pythonPath) => {
                 const next = { ...settings, pythonPath };
@@ -1011,7 +1055,7 @@ export default function App() {
                 void saveSettings(next);
               }}
               onEnvFile={setEnvFile}
-              onEnvStatusUpdated={applyEnvStatus}
+              onEnvStatusUpdated={updateEnv}
               onCodexHome={(codexHome) => updateMachineSettings({ codexHome })}
               onSidecar={setSidecarDir}
               onSidecarsEnabled={(sidecarsEnabled) => {
@@ -1107,24 +1151,22 @@ export default function App() {
             elapsed={elapsed}
             canRun={canRun}
             blockedReason={runBlockedReason}
+            onTitle={changeTitle}
             onChange={changeEditorialProject}
-            onPrimarySource={handleInput}
+            onPrimarySource={selectInput}
             onOutputExoPath={setAutoEditOutputPath}
             onResumeCheckpoint={setEditorialResumeCheckpoint}
-            onResumePausedRun={resumePausedAutoEdit}
+            onResumePausedRun={resumeEdit}
             onPreflightChange={setAutoEditPreflight}
-            onEnvStatusUpdated={applyEnvStatus}
-            onOpenRuntimeSettings={() => { setSettingsTab("runtime"); setView("settings"); }}
-            onPreviousRecording={() => stepProjectRecording(-1)}
-            onNextRecording={() => stepProjectRecording(1)}
-            onOpenProject={openProjectDrawer}
+            onEnvStatusUpdated={updateEnv}
+            onOpenRuntimeSettings={showRuntime}
+            onPreviousRecording={previousRecording}
+            onNextRecording={nextRecording}
+            onOpenProject={showDrawer}
             onClearLogs={clearLogs}
-            onConfigure={() => {
-              setSettingsTab(missingHostedKey ? "apiKeys" : "runtime");
-              setView("settings");
-            }}
-            onRun={() => void startRun()}
-            onCancel={() => void cancelRun()}
+            onConfigure={configure}
+            onRun={run}
+            onCancel={cancel}
           />
         ) : (
           <div className="ae-shell ws-shell" data-state={runState}>
@@ -1179,8 +1221,8 @@ export default function App() {
                     analyzing={analyzing}
                     analysisError={analysisError}
                     disabled={runState === "running"}
-                    onInput={(path) => { setSubtitleDownload(value => ({ ...value, url: "" })); handleInput(path); }}
-                    onAudioTrack={(value) => setCoreSettings({ ...coreSettings, audioTrack: value })}
+                    onInput={selectSubtitle}
+                    onAudioTrack={selectTrack}
                   />
                 )}
               </div>
@@ -1196,7 +1238,7 @@ export default function App() {
                 aria-valuetext={t("shell.inputWidth", { percent: Math.round(inputWidth) })}
                 tabIndex={0}
                 title={t("shell.resizeColumnsHelp")}
-                onPointerDown={startColumnResize}
+                onPointerDown={(event) => startResize(event, "--input-width", "left", 38, 72, setInputWidth)}
                 onKeyDown={(event) => resizeWithKeyboard(event, inputWidth, "vertical", 38, 72, setInputWidth)}
               />
 
@@ -1244,7 +1286,7 @@ export default function App() {
                       hasVideo={Boolean(analysis?.videoCodec)}
                       frameRateMode={analysis?.frameRateMode ?? "unknown"}
                       disabled={runState === "running"}
-                      onConfigure={openCutSilenceSettings}
+                      onConfigure={configureSilence}
                       onChange={setCoreSettings}
                     />
                   )}
@@ -1264,7 +1306,7 @@ export default function App() {
                   aria-valuetext={t("shell.logHeight", { percent: Math.round(logsHeight) })}
                   tabIndex={0}
                   title={t("shell.resizeLogsHelp")}
-                  onPointerDown={startLogResize}
+                  onPointerDown={(event) => startResize(event, "--logs-height", "bottom", 14, 48, setLogsHeight)}
                   onKeyDown={(event) => resizeWithKeyboard(event, logsHeight, "horizontal", 14, 48, setLogsHeight)}
                 />
                 <LogViewer variant="console" logs={logs} onClear={clearLogs} />
@@ -1274,19 +1316,18 @@ export default function App() {
             <RunPanel
               variant="footer"
               processingMode={!extraction && !editorialMapEnabled ? workflow as "local" | "hosted" : undefined}
-              onProcessingMode={setWorkflow}
+              onProcessingMode={changeWorkflow}
+              models={coreSettings}
+              onOpenModels={showModels}
               download={downloadRequested || downloading}
               downloadProgress={downloading ? downloadProgress : undefined}
               blockedReason={runBlockedReason}
-              onConfigure={() => {
-                setSettingsTab(missingHostedKey ? "apiKeys" : "runtime");
-                setView("settings");
-              }}
+              onConfigure={configure}
               state={runState}
               elapsed={elapsed}
               canRun={canRun}
-              onRun={() => void startRun()}
-              onCancel={cancelRun}
+              onRun={run}
+              onCancel={cancel}
             />
           </div>
         )}
@@ -1303,7 +1344,7 @@ export default function App() {
           onInstallPythonRequirements={installPythonRequirements}
           onDownloadFfmpeg={downloadFfmpeg}
           onDownloadAlignment={downloadAlignmentModel}
-          onEnvStatusUpdated={applyEnvStatus}
+          onEnvStatusUpdated={updateEnv}
           onOpenLocalSettings={() => {
             dismissSetupGuide();
             setExtraction(false);
@@ -1318,11 +1359,4 @@ export default function App() {
       </main>
     </div>
   );
-}
-
-function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  return `${minutes}m ${seconds.toString().padStart(2, "0")}s`;
 }

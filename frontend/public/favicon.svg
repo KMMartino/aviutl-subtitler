@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="subutl-rail" x2="0.36" y2="1">
+      <stop stop-color="#F60B52"/>
+      <stop offset="1" stop-color="#FF93B4"/>
+    </linearGradient>
+    <linearGradient id="subutl-field" x2="0.48" y2="1">
+      <stop stop-color="#FF93B4"/>
+      <stop offset="1" stop-color="#F60B52"/>
+    </linearGradient>
+    <clipPath id="subutl-inner">
+      <rect x="4" y="4" width="56" height="56"/>
+    </clipPath>
+    <clipPath id="subutl-film">
+      <path d="M0 0H58L0 58Z"/>
+    </clipPath>
+    <clipPath id="subutl-cut">
+      <path d="M64 0V64H0Z"/>
+    </clipPath>
+  </defs>
+  <rect width="64" height="64" fill="#000000"/>
+  <g clip-path="url(#subutl-inner)">
+    <g transform="translate(4 4) scale(0.875)">
+      <rect width="64" height="64" fill="#000000"/>
+      <g clip-path="url(#subutl-film)">
+        <path fill="url(#subutl-rail)" fill-rule="evenodd" d="M3 2H4.5V62H3Z M11 2H14V62H11Z M52 2H55V62H52Z M14 13H52V16H14Z M14 40H52V43H14Z M6 -2h4v5h-4Z M6 6h4v5h-4Z M6 14h4v5h-4Z M6 22h4v5h-4Z M6 30h4v5h-4Z M6 38h4v5h-4Z M6 46h4v5h-4Z M6 54h4v5h-4Z M56 -2h4v5h-4Z M56 6h4v5h-4Z M56 14h4v5h-4Z M56 22h4v5h-4Z M56 30h4v5h-4Z M56 38h4v5h-4Z M56 46h4v5h-4Z M56 54h4v5h-4Z"/>
+      </g>
+      <path fill="#FFFFFF" fill-rule="evenodd" d="M0 60L60 0H64L0 64Z"/>
+      <g clip-path="url(#subutl-cut)">
+        <path fill="url(#subutl-field)" fill-rule="evenodd" d="M0 64L64 0V64Z"/>
+        <path fill="#00000033" fill-rule="evenodd" d="M0 64L64 0V5L5 64Z"/>
+        <path fill="#00000030" fill-rule="evenodd" d="M0 64H64V0L60 10V60H12Z"/>
+        <g transform="translate(2 2)">
+          <path fill="#000000" fill-rule="evenodd" d="M27 39h3v2h-3Z M32 36h3v8h-3Z M37 33h3v14h-3Z M42 37h3v6h-3Z M47 30h3v20h-3Z M52 34h3v12h-3Z M57 38h3v4h-3Z M14 53h14v5h-14Z M31 53h18v5h-18Z M52 53h7v5h-7Z"/>
+        </g>
+        <g transform="translate(1 1)">
+          <path fill="#000000" fill-rule="evenodd" d="M27 39h3v2h-3Z M32 36h3v8h-3Z M37 33h3v14h-3Z M42 37h3v6h-3Z M47 30h3v20h-3Z M52 34h3v12h-3Z M57 38h3v4h-3Z M14 53h14v5h-14Z M31 53h18v5h-18Z M52 53h7v5h-7Z"/>
+        </g>
+        <path fill="#FFFFFF" fill-rule="evenodd" d="M27 39h3v2h-3Z M32 36h3v8h-3Z M37 33h3v14h-3Z M42 37h3v6h-3Z M47 30h3v20h-3Z M52 34h3v12h-3Z M57 38h3v4h-3Z M14 53h14v5h-14Z M31 53h18v5h-18Z M52 53h7v5h-7Z"/>
+      </g>
+    </g>
+  </g>
+  <rect x="2" y="2" width="60" height="60" fill="none" stroke="#000000" stroke-width="4"/>
+</svg>

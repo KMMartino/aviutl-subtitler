@@ -1,11 +1,12 @@
+import { useStableEvent } from "../hooks/useStableEvent";
 import { ChevronDown, FileUp, Plus, Save, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { keyboardReorder } from "../lib/keyboardReorder";
 import { useI18n } from "../i18n";
 
 type Props = {
-  value: string;
-  onChange(value: string): void;
+  value: GlossaryDocument;
+  onChange(value: GlossaryDocument): void;
   onSave(): void;
   onImport(): void;
 };
@@ -17,7 +18,9 @@ type GlossaryRow = {
   tag: string;
 };
 
-function parseGlossary(text: string): { preamble: string[]; tags: string[]; rows: GlossaryRow[] } {
+type GlossaryDocument = { preamble: string[]; tags: string[]; rows: GlossaryRow[] };
+
+export function parseGlossary(text: string): GlossaryDocument {
   const preamble: string[] = [];
   const tags: string[] = [];
   const rows: GlossaryRow[] = [];
@@ -48,10 +51,10 @@ function parseGlossary(text: string): { preamble: string[]; tags: string[]; rows
     rows.push({ enabled: !disabledLine, term, guidance, tag });
   }
 
-  return { preamble, tags, rows };
+  return { preamble, tags, rows: rows.length ? rows : [emptyRow()] };
 }
 
-function serializeGlossary(preamble: string[], tags: string[], rows: GlossaryRow[]): string {
+export function serializeGlossary({ preamble, tags, rows }: GlossaryDocument): string {
   const preambleWithoutTags = preamble.filter((line) => !line.trim().match(/^#\s*tag:\s*.+$/i));
   const tagLines = uniqueNonEmpty(tags).map((tag) => `# tag: ${tag}`);
   const lines = [
@@ -85,7 +88,7 @@ function isDisabledEntryComment(commentBody: string): boolean {
   return !/^preferred term\b/i.test(commentBody);
 }
 
-export default function GlossaryPanel({ value, onChange, onSave, onImport }: Props) {
+function GlossaryPanel({ value, onChange, onSave, onImport }: Props) {
   const { t } = useI18n();
   const rowsRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(true);
@@ -96,30 +99,35 @@ export default function GlossaryPanel({ value, onChange, onSave, onImport }: Pro
   const [mergeTagA, setMergeTagA] = useState("");
   const [mergeTagB, setMergeTagB] = useState("");
   const [mergeTagName, setMergeTagName] = useState("");
-  const [preamble, setPreamble] = useState<string[]>(() => parseGlossary(value).preamble);
-  const [tags, setTags] = useState<string[]>(() => parseGlossary(value).tags);
-  const [editableRows, setEditableRows] = useState<GlossaryRow[]>(() => {
-    const rows = parseGlossary(value).rows;
-    return rows.length > 0 ? rows : [emptyRow()];
-  });
+  const { tags, rows: editableRows } = value;
+  const options = useMemo(() => tags.map(tag => <option value={tag} key={tag}>{tag}</option>), [tags]);
+  const edit = useStableEvent(updateRow);
+  const remove = useStableEvent(removeRow);
 
-  useEffect(() => {
-    const parsed = parseGlossary(value);
-    setPreamble(parsed.preamble);
-    setTags(parsed.tags);
-    setEditableRows(parsed.rows.length > 0 ? parsed.rows : [emptyRow()]);
-  }, [value]);
+  const { entries, allEnabled, byTag } = useMemo(() => {
+    const byTag = new Map<string, { count: number; enabled: number }>();
+    let entries = 0;
+    let allEnabled = editableRows.length > 0;
+    for (const row of editableRows) {
+      if (row.term.trim() || row.guidance.trim()) entries++;
+      if (!row.enabled) allEnabled = false;
+      const stats = byTag.get(row.tag) ?? { count: 0, enabled: 0 };
+      stats.count++;
+      if (row.enabled) stats.enabled++;
+      byTag.set(row.tag, stats);
+    }
+    return { entries, allEnabled, byTag };
+  }, [editableRows]);
 
   function updateRow(index: number, patch: Partial<GlossaryRow>) {
     const nextRows = editableRows.map((row, rowIndex) => (
       rowIndex === index ? { ...row, ...patch } : row
     ));
-    setEditableRows(nextRows);
-    onChange(serializeGlossary(preamble, tags, nextRows));
+    onChange({ ...value, rows: nextRows });
   }
 
   function addRow() {
-    setEditableRows([...editableRows, emptyRow()]);
+    onChange({ ...value, rows: [...editableRows, emptyRow()] });
     requestAnimationFrame(() => {
       rowsRef.current?.scrollTo({ top: rowsRef.current.scrollHeight, behavior: "smooth" });
     });
@@ -127,30 +135,26 @@ export default function GlossaryPanel({ value, onChange, onSave, onImport }: Pro
 
   function removeRow(index: number) {
     const nextRows = editableRows.filter((_, rowIndex) => rowIndex !== index);
-    setEditableRows(nextRows.length > 0 ? nextRows : [emptyRow()]);
-    onChange(serializeGlossary(preamble, tags, nextRows));
+    onChange({ ...value, rows: nextRows.length ? nextRows : [emptyRow()] });
   }
 
   function addTag() {
     const tag = newTag.trim();
     if (!tag) return;
     const nextTags = uniqueNonEmpty([...tags, tag]);
-    setTags(nextTags);
     setNewTag("");
     setAddingTag(false);
-    onChange(serializeGlossary(preamble, nextTags, editableRows));
+    onChange({ ...value, tags: nextTags });
   }
 
   function toggleTag(tag: string, enabled: boolean) {
     const nextRows = editableRows.map((row) => row.tag === tag ? { ...row, enabled } : row);
-    setEditableRows(nextRows);
-    onChange(serializeGlossary(preamble, tags, nextRows));
+    onChange({ ...value, rows: nextRows });
   }
 
   function toggleAllRows(enabled: boolean) {
     const nextRows = editableRows.map((row) => ({ ...row, enabled }));
-    setEditableRows(nextRows);
-    onChange(serializeGlossary(preamble, tags, nextRows));
+    onChange({ ...value, rows: nextRows });
   }
 
   function reorderTags(sourceTag: string, targetTag: string) {
@@ -161,15 +165,13 @@ export default function GlossaryPanel({ value, onChange, onSave, onImport }: Pro
     const nextTags = [...tags];
     nextTags.splice(sourceIndex, 1);
     nextTags.splice(targetIndex, 0, sourceTag);
-    setTags(nextTags);
-    onChange(serializeGlossary(preamble, nextTags, editableRows));
+    onChange({ ...value, tags: nextTags });
   }
 
   function reorderTagWithKeyboard(index: number, key: string) {
     const nextTags = keyboardReorder(tags, index, key);
     if (!nextTags) return false;
-    setTags(nextTags);
-    onChange(serializeGlossary(preamble, nextTags, editableRows));
+    onChange({ ...value, tags: nextTags });
     return true;
   }
 
@@ -183,8 +185,7 @@ export default function GlossaryPanel({ value, onChange, onSave, onImport }: Pro
         return rankA - rankB || a.index - b.index;
       })
       .map((item) => item.row);
-    setEditableRows(nextRows);
-    onChange(serializeGlossary(preamble, tags, nextRows));
+    onChange({ ...value, rows: nextRows });
   }
 
   function startTagMerge() {
@@ -208,13 +209,11 @@ export default function GlossaryPanel({ value, onChange, onSave, onImport }: Pro
     ));
     const nextTags = tags.filter((tag) => tag !== firstTag && tag !== secondTag && tag !== replacement);
     nextTags.splice(Math.min(insertIndex, nextTags.length), 0, replacement);
-    setTags(nextTags);
-    setEditableRows(nextRows);
     setMergingTags(false);
     setMergeTagA("");
     setMergeTagB("");
     setMergeTagName("");
-    onChange(serializeGlossary(preamble, nextTags, nextRows));
+    onChange({ ...value, tags: nextTags, rows: nextRows });
   }
 
   return (
@@ -222,7 +221,7 @@ export default function GlossaryPanel({ value, onChange, onSave, onImport }: Pro
       <button type="button" className="glossary-summary" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
         <span><Save size={18} /> {t("glossary.title")}</span>
         <span className="glossary-count">
-          {t("glossary.entries", { count: editableRows.filter((row) => row.term.trim() || row.guidance.trim()).length })}
+          {t("glossary.entries", { count: entries })}
           <ChevronDown size={16} className={expanded ? "chevron-open" : ""} />
         </span>
       </button>
@@ -234,16 +233,16 @@ export default function GlossaryPanel({ value, onChange, onSave, onImport }: Pro
                 <label className="check">
                   <input
                     type="checkbox"
-                    checked={editableRows.length > 0 && editableRows.every((row) => row.enabled)}
+                    checked={allEnabled}
                     onChange={(event) => toggleAllRows(event.target.checked)}
                   />
                   {t("glossary.all")}
                 </label>
               </div>
               {tags.map((tag, tagIndex) => {
-                const taggedRows = editableRows.filter((row) => row.tag === tag);
-                const emptyTag = taggedRows.length === 0;
-                const checked = taggedRows.length > 0 && taggedRows.every((row) => row.enabled);
+                const stats = byTag.get(tag);
+                const emptyTag = !stats;
+                const checked = !!stats && stats.enabled === stats.count;
                 return (
                   <div
                     className={`glossary-tag-chip ${emptyTag ? "empty" : ""}`}
@@ -291,6 +290,21 @@ export default function GlossaryPanel({ value, onChange, onSave, onImport }: Pro
             </div>
           )}
           <span id="glossary-reorder-instructions" className="sr-only">{t("glossary.reorderHelp")}</span>
+          <div className="glossary-editor" role="table" aria-label={t("glossary.entriesAria")}>
+            <div className="glossary-header" role="row">
+              <span role="columnheader">{t("glossary.use")}</span>
+              <span role="columnheader">{t("glossary.suggested")}</span>
+              <span role="columnheader">{t("glossary.explanation")}</span>
+              <span role="columnheader">{t("glossary.tag")}</span>
+              <span aria-hidden="true" />
+            </div>
+            <div className="glossary-rows" ref={rowsRef}>
+              {editableRows.map((row, index) => (
+                <Entry key={index} row={row} index={index} updateRow={edit} removeRow={remove}
+                  options={options} onlyRow={editableRows.length === 1} />
+              ))}
+            </div>
+          </div>
           {mergingTags && (
             <div className="glossary-merge">
               <select aria-label={t("glossary.firstMerge")} value={mergeTagA} onChange={(event) => {
@@ -312,57 +326,6 @@ export default function GlossaryPanel({ value, onChange, onSave, onImport }: Pro
               <button onClick={() => setMergingTags(false)}>{t("common.cancel")}</button>
             </div>
           )}
-          <div className="glossary-editor" role="table" aria-label={t("glossary.entriesAria")}>
-            <div className="glossary-header" role="row">
-              <span role="columnheader">{t("glossary.use")}</span>
-              <span role="columnheader">{t("glossary.suggested")}</span>
-              <span role="columnheader">{t("glossary.explanation")}</span>
-              <span role="columnheader">{t("glossary.tag")}</span>
-              <span aria-hidden="true" />
-            </div>
-            <div className="glossary-rows" ref={rowsRef}>
-              {editableRows.map((row, index) => (
-                <div className="glossary-row" role="row" key={index}>
-                  <label className="glossary-use">
-                    <input
-                      type="checkbox"
-                      aria-label={t("glossary.useRow", { number: index + 1 })}
-                      checked={row.enabled}
-                      onChange={(event) => updateRow(index, { enabled: event.target.checked })}
-                    />
-                  </label>
-                  <input
-                    aria-label={t("glossary.suggestedRow", { number: index + 1 })}
-                    value={row.term}
-                    onChange={(event) => updateRow(index, { term: event.target.value })}
-                    spellCheck={false}
-                  />
-                  <input
-                    aria-label={t("glossary.explanationRow", { number: index + 1 })}
-                    value={row.guidance}
-                    onChange={(event) => updateRow(index, { guidance: event.target.value })}
-                    spellCheck={false}
-                  />
-                  <select
-                    aria-label={t("glossary.tagRow", { number: index + 1 })}
-                    value={row.tag}
-                    onChange={(event) => updateRow(index, { tag: event.target.value })}
-                  >
-                    <option value="">{t("glossary.noTag")}</option>
-                    {tags.map((tag) => <option value={tag} key={tag}>{tag}</option>)}
-                  </select>
-                  <button
-                    className="icon-button"
-                    aria-label={t("glossary.removeRow", { number: index + 1 })}
-                    onClick={() => removeRow(index)}
-                    disabled={editableRows.length === 1 && !row.term && !row.guidance && !row.tag}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
           <div className="glossary-actions">
             <span>
               <button onClick={addRow}><Plus size={16} /> {t("glossary.entry")}</button>
@@ -403,3 +366,56 @@ export default function GlossaryPanel({ value, onChange, onSave, onImport }: Pro
 function emptyRow(): GlossaryRow {
   return { enabled: true, term: "", guidance: "", tag: "" };
 }
+
+export default memo(GlossaryPanel);
+
+const Entry = memo(function Entry({ row, index, updateRow, removeRow, options, onlyRow }: {
+  row: GlossaryRow;
+  index: number;
+  updateRow(index: number, patch: Partial<GlossaryRow>): void;
+  removeRow(index: number): void;
+  options: React.ReactNode;
+  onlyRow: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="glossary-row" role="row">
+      <label className="glossary-use">
+        <input
+          type="checkbox"
+          aria-label={t("glossary.useRow", { number: index + 1 })}
+          checked={row.enabled}
+          onChange={(event) => updateRow(index, { enabled: event.target.checked })}
+        />
+      </label>
+      <input
+        aria-label={t("glossary.suggestedRow", { number: index + 1 })}
+        value={row.term}
+        onChange={(event) => updateRow(index, { term: event.target.value })}
+        spellCheck={false}
+      />
+      <input
+        aria-label={t("glossary.explanationRow", { number: index + 1 })}
+        value={row.guidance}
+        onChange={(event) => updateRow(index, { guidance: event.target.value })}
+        spellCheck={false}
+      />
+      <select
+        aria-label={t("glossary.tagRow", { number: index + 1 })}
+        value={row.tag}
+        onChange={(event) => updateRow(index, { tag: event.target.value })}
+      >
+        <option value="">{t("glossary.noTag")}</option>
+        {options}
+      </select>
+      <button
+        className="icon-button"
+        aria-label={t("glossary.removeRow", { number: index + 1 })}
+        onClick={() => removeRow(index)}
+        disabled={onlyRow && !row.term && !row.guidance && !row.tag}
+      >
+        <Trash2 size={16} />
+      </button>
+    </div>
+  );
+});

@@ -1,3 +1,4 @@
+import type { LogSource } from "../hooks/useBatchedLog";
 import { ExternalLink, FolderOpen } from "lucide-react";
 import type { AutoEditOutputs, RunState } from "../lib/types";
 import type { TranslationKey } from "../../shared/i18n";
@@ -19,7 +20,7 @@ type Props = {
   stages: Array<[string, AutoEditStageStatus]>;
   runState: RunState;
   completedOutputs: Partial<AutoEditOutputs> | null;
-  logs: string;
+  logs: LogSource;
   onClearLogs(): void;
 };
 

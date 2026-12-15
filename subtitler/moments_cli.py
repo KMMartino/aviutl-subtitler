@@ -99,7 +99,7 @@ def run_moments(spec: dict[str, Any], config_path: Path, env_file: Path, output:
     if config["backend"]["transcriber"] == "gemini":
         require_api_key("GEMINI_API_KEY")
     editorial = config.get("editorial", {})
-    model = str(editorial.get("analysis_model") or "gpt-5.6-luna")
+    model = str(editorial.get("analysis_model") or "gpt-6-luna")
     config["cleanup"].update(backend="openai", api_model=model,
                               reasoning_effort=editorial.get("reasoning_effort") or "medium", thinking_level=None)
     locale = spec.get("locale", "en")
