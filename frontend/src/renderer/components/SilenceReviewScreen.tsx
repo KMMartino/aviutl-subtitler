@@ -1,5 +1,7 @@
 import { ArrowLeft, ArrowRight, Check, Flag, Scissors, X } from "lucide-react";
-import { useLayoutEffect, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import type { SilenceCutCandidate, SilenceCutDecision } from "../lib/types";
 import { useI18n } from "../i18n";
 
@@ -27,7 +29,7 @@ export default function SilenceReviewScreen({ runId, reviewId, candidates, onSub
   const decided = Object.keys(decisions).length;
   const complete = decided === candidates.length;
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     let active = true;
     setSourceUrl("");
     void window.subtitler.getSilenceSource(runId).then(result => {
@@ -35,7 +37,7 @@ export default function SilenceReviewScreen({ runId, reviewId, candidates, onSub
     }).catch(error => { if (active) setPreviewError(String(error)); });
     return () => { active = false; };
   }, [runId]);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     let active = true;
     setProxyUrls({ original: "", seam: "" });
     setPreviewError("");

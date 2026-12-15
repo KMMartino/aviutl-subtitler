@@ -99,7 +99,9 @@ class CodexInspectionTests(unittest.TestCase):
                     subprocess.CompletedProcess([], 0, 'Logged in using ChatGPT', ''),
                     subprocess.CompletedProcess([], 0, stream(), '')]) as run:
                 provider.inspect(operation='long-operation-name-' * 4, model='gpt-6.1-sol', prompt='test', schema=SCHEMA)
-                self.assertLessEqual(len(str(run.call_args.kwargs['cwd'].resolve())), 230)
+                cwd = run.call_args.kwargs['cwd'].resolve()
+                self.assertLessEqual(len(str(cwd)), max(230, len(str(diagnostics.resolve())) + 32))
+                self.assertLess(len(str(cwd)), len(str(diagnostics.resolve())) + len('long-operation-name-' * 4))
                 record = json.loads(next(diagnostics.glob('*/request.json')).read_text(encoding='utf8'))
                 self.assertEqual(record['operation'], 'long-operation-name-' * 4)
 

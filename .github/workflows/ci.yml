@@ -36,10 +36,7 @@ jobs:
       - name: Mypy baseline
         run: python -m mypy
 
-      - name: Unit tests
-        run: python -m unittest discover -s tests
-
-      - name: Coverage baseline
+      - name: Unit tests and coverage
         run: |
           python -m coverage run -m unittest discover -s tests
           python -m coverage xml

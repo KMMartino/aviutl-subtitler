@@ -1,5 +1,7 @@
 import { ArrowLeft, ArrowRight, Check, Eye, FolderOpen, Sparkles, X } from "lucide-react";
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import type { BrollCandidate, BrollReviewDecision, MediaAnalysisDetail, MediaAnalysisScope, MediaAssetAnalysisEstimate, MediaAssetDetail } from "../lib/types";
 import { formatTimecode, parseTimecode } from "../lib/timecodes";
 import { applyBrollDecision } from "../lib/brollReview";
@@ -44,7 +46,7 @@ export default function BrollReviewScreen({ runId, reviewId, candidates, onSubmi
     return [decision];
   }), [candidates, decisions]);
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!candidate) return;
     let current = true;
     setPreview(null);
