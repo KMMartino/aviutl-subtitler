@@ -56,6 +56,9 @@
     "wait-on": "8.0.5"
   },
   "overrides": {
+    "app-builder-lib": {
+      "semver@7": "^7.8.6"
+    },
     "glob": "^15.0.3",
     "minimatch": "^11.0.12",
     "tar": "^8.1.5"
