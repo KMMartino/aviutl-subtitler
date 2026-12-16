@@ -19,7 +19,7 @@ from subtitler.terminology_products import (
 from subtitler.editorial_feature_handoff import prepass_record
 
 NATIVE_CROP_VERSION = 2
-TEXT_SELECTION_VERSION = 3
+TEXT_SELECTION_VERSION = 10
 VOCABULARY_FOLDER = "vocabulary-v3-mixed-text"
 DICTIONARY_SELECTION_VERSION = 4
 
@@ -121,7 +121,8 @@ def collect(collector, combined):
     guards, all_frames = collector.dialogue_evidence(combined)
     groups = collector.subtitle_groups(guards, all_frames)
     region_path = run.ROOT / "features/subtitle-crop-region.json"
-    region = run.load(region_path).get("region") if region_path.exists() else None
+    layout = run.load(region_path) if region_path.exists() else {}
+    region = layout.get("content_region", layout.get("region"))
     if region:
         # Layout estimates are measured on thumbnails. Preserve one extra native
         # text-line of headroom for speaker labels above the dialogue body.

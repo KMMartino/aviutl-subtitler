@@ -17,7 +17,6 @@ from .model_request_budget import ModelRequestBudget
 
 ANALYSIS_DECISIONS_VERSION = 1
 CONFIDENCE_THRESHOLD = .9
-SUBTITLE_GROUP_SIZE = 4
 
 
 def accepted_answers(answers: list[dict[str, Any]]) -> dict[str, Any]:
@@ -37,7 +36,7 @@ def accepted_answers(answers: list[dict[str, Any]]) -> dict[str, Any]:
 
 def classify(
     folder: Path, frames: list[dict[str, Any]], questions: list[dict[str, Any]],
-    context: str, *, repo: Path, budget: ModelRequestBudget, model: str = 'gpt-6-luna',
+    context: str, *, repo: Path | None, budget: ModelRequestBudget, model: str = 'gpt-6-luna',
     transport: str | None = None,
 ) -> dict[str, Any]:
     """Cache immutable source hashes and exact questions; share the global ceiling."""
@@ -70,7 +69,9 @@ def classify(
         result: dict[str, Any] = json.loads(result_file.read_text(encoding='utf-8'))
         validate_answers(result, questions)
         return result
-    load_env_file(repo / '.env')
+    # Auto-Edit already supplies a filtered environment from the selected settings.
+    if repo is not None:
+        load_env_file(repo / '.env')
     key = require_api_key('PERPLEXITY_API_KEY' if model in MODELS else 'OPENAI_API_KEY')
     content: list[dict[str, Any]] = [dict(type='input_text', text=context)]
     for index, (frame, data) in enumerate(zip(frames, contents)):
@@ -117,8 +118,29 @@ def classify(
 def subtitle_questions(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [dict(type='predicate', name=frame['id'], instructions=
         f'In image {index+1} ({frame["id"]}) ONLY, are actual spoken character dialogue subtitles visibly present? '
-        'Ignore menus, item notifications, HUD and FPS. Do not infer presence from neighboring images.')
+        'Count spoken announcements and inner thoughts. Exclude non-spoken captions such as names with dates or times, '
+        'locations, menus, item notifications, HUD and FPS. Do not infer presence from neighboring images.')
         for index, frame in enumerate(frames)]
+
+
+def subtitle_review_inputs(
+    pending: list[dict[str, Any]], crops: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    """Give each uncertain sample one answer keyed to the full frame, with its crop first."""
+    images, questions = [], []
+    by_id = {crop['id']: crop for crop in crops}
+    for frame in pending:
+        key = frame['id']
+        images.extend([dict(by_id[key], id=f'{key}-crop'), frame])
+        question = (
+            f"Images {len(images)-1} (detail) and {len(images)} (full screen) show the SAME instant ({key}). "
+            "Is character dialogue visibly subtitled at this instant? Include faint text, inner thoughts and "
+            "voiced announcements. Exclude loading tips, HUD, name/date cards and menu text. "
+            "Use the detail to read the text and the full screen to identify its role. "
+            "Require visible words in this pair even if nearby samples have subtitles."
+        )
+        questions.append(dict(name=key, type='predicate', instructions=question))
+    return images, questions, "Each consecutive crop/full-screen pair is one independent subtitle decision."
 
 
 def subtitle_edge_checks(observations: list[dict[str, Any]]) -> list[str]:

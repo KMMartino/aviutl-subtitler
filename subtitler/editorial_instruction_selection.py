@@ -110,4 +110,7 @@ def selected_policy(packet: dict[str, Any], facts: dict[str, Any] | None = None)
     tactics = [text for tag, text in TACTICS.items() if tag in selection["archetypes"]]
     if tactics:
         policy += "\nFor selected beats only, apply each tactic to its matching subepisode:\n" + "\n".join(tactics)
+    if any(row.get('loading_state') == 'loading' for row in packet.get('connected_episode_observations', [])):
+        policy += ("\nConsider shortening uneventful loading waits. Preserve meaningful commentary and any "
+                   "on-screen context it needs. Loading samples do not establish cut boundaries.")
     return policy

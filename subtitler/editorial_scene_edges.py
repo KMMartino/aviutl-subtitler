@@ -254,7 +254,8 @@ def confirm_cutscenes(run: Any, packet: dict[str, Any], proposals: list[dict[str
                       key=lambda r: (r["start_ms"], r["end_ms"]))
     times = {f["id"]: f["source_ms"] for f in packet.get("frames", []) if f["id"].startswith("game-")}
     observations = [r for r in packet.get("connected_episode_observations", []) if r["frame_id"] in times]
-    loading = sorted(times[r["frame_id"]] for r in observations if r.get("transition_state") == "loading")
+    loading = sorted(times[r["frame_id"]] for r in observations
+                     if r.get("loading_state") == "loading" or r.get("transition_state") == "loading")
     interruptions = sorted([*loading, *(times[r["frame_id"]] for r in observations
                                        if r.get("activity") in ("gameplay", "combat", "traversal"))])
 

@@ -44,9 +44,12 @@ from .preflight import (
 )
 from .verify_review import verify
 
-# This runner has its own artifacts and uses Qwen ASR and subscription-only visual decisions.
-# Bump the earliest changed boundary here for future auto-edit-only changes.
-AUTO_EDIT_VERSIONS = dict(EDITORIAL_STAGE_VERSIONS, source_probe=EDITORIAL_STAGE_VERSIONS["source_probe"] + 1)
+# Dialogue detection and consolidation feed terminology before the first transcription.
+AUTO_EDIT_VERSIONS = dict(
+    EDITORIAL_STAGE_VERSIONS,
+    source_probe=EDITORIAL_STAGE_VERSIONS["source_probe"] + 1,
+    transcription=EDITORIAL_STAGE_VERSIONS["transcription"] + 7,
+)
 # Wide sources bind a new source-probe contract. Existing workspaces retain their evidence.
 WIDE_AUTO_EDIT_VERSIONS = dict(AUTO_EDIT_VERSIONS, source_probe=AUTO_EDIT_VERSIONS["source_probe"] + 1)
 FORMAT_VERSION = 1
@@ -289,7 +292,7 @@ def launch(args: argparse.Namespace) -> int:
         env_file=str(env_path) if env_path else None,
     )
     print(
-        "Auto-edit preflight passed. Codex uses ChatGPT login. Qwen audio and Perplexity vocabulary preparation can incur provider charges.",
+        "Auto-edit preflight passed. Codex uses ChatGPT login. Qwen audio and Perplexity vocabulary, loading screen and subtitle analysis can incur provider charges.",
         flush=True,
     )
     try:

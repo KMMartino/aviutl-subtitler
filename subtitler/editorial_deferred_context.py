@@ -40,7 +40,7 @@ def deferred_view(packet: dict[str, Any], *, interval_ms: int = 15000) -> dict[s
         if row.get('dialogue_role') in ('character_subtitle', 'uncertain') or row.get('transition_state') != 'stable':
             observations.append(deepcopy(row))
         else:
-            observations.append({k: row[k] for k in ['frame_id', 'activity', 'dialogue_role', 'transition_state'] if k in row})
+            observations.append({k: row[k] for k in ['frame_id', 'activity', 'dialogue_role', 'transition_state', 'loading_state'] if k in row})
     view['connected_episode_observations'] = observations
     view['deferred_visual_evidence'] = dict(policy=POLICY, overview_interval_ms=interval_ms,
         original_images=len(frames), supplied_images=len(view['frames']),

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 from .preflight import ffmpeg_binary, native_audio_endpoint
@@ -36,11 +37,16 @@ from subtitler.analysis_decisions import (
     relevance_questions,
     relevance_rows,
     subtitle_edge_checks,
-    SUBTITLE_GROUP_SIZE,
+    subtitle_review_inputs,
+    classify as classify_decider,
 )
+from subtitler.perplexity_decisions import MAX_IMAGES as SUBTITLE_GROUP_SIZE
 from .run_full import DECISION_MODEL, classify
 from .black_boundary_refinement import measure_retry
+from . import loading_screens
 from subtitler.editorial_canonical_profile import DECISION_WORKERS, DIALOGUE_SCAN_VERSION, DIALOGUE_RELEVANCE_VERSION
+
+PRESENCE_MODEL = "pplx-decider-v1.3"
 
 
 def obj(properties):
@@ -555,13 +561,24 @@ def dialogue(combined):
     return relevance(guards, frames, combined)
 
 
+def dialogue_windows(combined, duration):
+    """Plan from the supplied observations, before or after loading corrections."""
+    candidates = {
+        o["frame_id"] for o in combined["observations"] if o["dialogue_role"] == "character_subtitle"
+    }
+    return dialogue_scan_windows(
+        (f["source_ms"] for f in combined["frames"] if f["id"] in candidates and _is_gameplay_frame(f)),
+        duration,
+    )
+
+
 def dialogue_evidence(combined):
     cache = run.ROOT / "features/dialogue-evidence.json"
     if cache.exists():
         value = run.load(cache)
         if value["source_id"] != run.SID or value["source_digest"] != run.STATE["game_fingerprint"]["digest"]:
             raise ValueError("Dialogue acquisition source mismatch")
-        if value.get("scan_version") == DIALOGUE_SCAN_VERSION and value.get("decision_model") == DECISION_MODEL:
+        if value.get("scan_version") == DIALOGUE_SCAN_VERSION and value.get("decision_model") == PRESENCE_MODEL:
             return value["guards"], {f["id"]: f for f in value["frames"]}
     fm = {f["id"]: f for f in combined["frames"] if _is_gameplay_frame(f)}
     roles = {"character_subtitle": "character_dialogue", "ui": "other_ui", "none": "none", "uncertain": "uncertain"}
@@ -571,7 +588,7 @@ def dialogue_evidence(combined):
         if o["frame_id"] in fm
     ]
     positive = [r for r in coarse if r["text_role"] == "character_dialogue"]
-    windows = dialogue_scan_windows((r["source_ms"] for r in positive), run.DURATION)
+    windows = dialogue_windows(combined, run.DURATION)
     run.save(
         run.ROOT / "features/dialogue-scan-schedule.json",
         dict(
@@ -581,46 +598,68 @@ def dialogue_evidence(combined):
             sample_interval_ms=500,
             max_frames=28,
             windows_ms=windows,
-            model=DECISION_MODEL,
+            model=PRESENCE_MODEL,
+            review_model=DECISION_MODEL,
+            batch_size=SUBTITLE_GROUP_SIZE,
             scan_version=DIALOGUE_SCAN_VERSION,
-            workers=run.BUDGET.luna_limit,
+            workers=DECISION_WORKERS,
             decision_concurrency=DECISION_WORKERS,
         ),
     )
     all_frames = dict(fm)
-    crop_region = subtitle_region([fm[row["frame_id"]] for row in positive])
+    text = {row["frame_id"]: row.get("screen_text_ja") or "" for row in combined["observations"]}
+    crop_region = subtitle_region([fm[row["frame_id"]] for row in positive], text)
+    templates = []
+    if crop_region and windows:
+        margin = loading_screens.NEARBY_MS
+        anchors = [
+            fm[o["frame_id"]]
+            for o in combined["observations"]
+            if o.get("loading_state") == "loading"
+            and o.get("dialogue_role") == "ui"
+            and o["frame_id"] in fm
+            and any(a - margin <= fm[o["frame_id"]]["source_ms"] < b + margin for a, b in windows)
+        ]
+        templates = [
+            (f["source_ms"], loading_screens.strokes(f["path"])) for f in subtitle_frames(anchors, crop_region)
+        ]
 
     def inspect_window(item):
         i, (a, b) = item
-        decision_root = run.ROOT / f"features/dialogue-presence-v{DIALOGUE_SCAN_VERSION}-{DECISION_MODEL}" / str(i)
+        decision_root = run.ROOT / f"features/dialogue-presence-v{DIALOGUE_SCAN_VERSION}-{PRESENCE_MODEL}" / str(i)
         with ThreadPoolExecutor(max_workers=2) as pool:
             frames = list(pool.map(lambda t: run.frame(t, prefix="integration-dialogue-frames"), range(a, b, 500)))
         dense_rows = []
+        tips = set()
         for offset in range(0, len(frames), SUBTITLE_GROUP_SIZE):
             group = frames[offset : offset + SUBTITLE_GROUP_SIZE]
             inspected = subtitle_frames(group, crop_region)
-            decision = classify(
+            tips.update(loading_screens.repeated_tips(inspected, templates))
+            inspected = [f for f in inspected if f["id"] not in tips]
+            if not inspected:
+                dense_rows.extend(dict(frame_id=f["id"], text_role="other_ui", source_ms=f["source_ms"]) for f in group)
+                continue
+            decision = classify_decider(
                 decision_root / f"{offset:03}",
                 inspected,
                 subtitle_questions(inspected),
                 "Images are independently owned subtitle samples. Judge the actual supplied image, not adjacent dialogue.",
                 budget=run.BUDGET,
-                model=DECISION_MODEL,
+                model=PRESENCE_MODEL,
+                repo=None,
             )
             accepted = accepted_answers(decision["answers"])
-            pending = [f for f in group if f["id"] not in accepted]
+            pending = [f for f in group if f["id"] not in accepted and f["id"] not in tips]
             if pending and crop_region is not None:
                 full = classify(
-                    decision_root / f"{offset:03}/full-frame",
-                    pending,
-                    subtitle_questions(pending),
-                    "Full-frame fallback for ambiguous subtitle crops. Judge each actual image independently.",
+                    decision_root / f"{offset:03}/paired-review",
+                    *subtitle_review_inputs(pending, inspected),
                     budget=run.BUDGET,
                     model=DECISION_MODEL,
                 )
                 accepted.update(accepted_answers(full["answers"]))
-                pending = [f for f in group if f["id"] not in accepted]
-            fallback = {}
+                pending = [f for f in pending if f["id"] not in accepted]
+            fallback = dict.fromkeys(tips, "other_ui")
             if pending:
                 fallback_ids = [f["id"] for f in pending]
                 fallback_schema = obj(
@@ -639,7 +678,7 @@ def dialogue_evidence(combined):
                     )
                 )
                 value = query(
-                    f"dialogue-decisions-fallback-{DECISION_MODEL}-{i}-{offset}",
+                    f"dialogue-decisions-fallback-v{DIALOGUE_SCAN_VERSION}-{DECISION_MODEL}-{i}-{offset}",
                     fallback_schema,
                     "Classify visible text per image: actual character dialogue, other interface text, no text or uncertain. "
                     "Judge each actual image independently; do not carry subtitle presence across a camera cut or a neighboring image. "
@@ -651,7 +690,7 @@ def dialogue_evidence(combined):
                 )
                 if [r["frame_id"] for r in value["observations"]] != fallback_ids:
                     raise ValueError("Dialogue fallback ownership mismatch")
-                fallback = {r["frame_id"]: r["text_role"] for r in value["observations"]}
+                fallback.update({r["frame_id"]: r["text_role"] for r in value["observations"]})
             dense_rows.extend(
                 dict(
                     frame_id=f["id"],
@@ -664,18 +703,19 @@ def dialogue_evidence(combined):
             )
         dense = dense_rows
         if crop_region is not None:
-            edge_ids = subtitle_edge_checks(dense)
+            edge_ids = [key for key in subtitle_edge_checks(dense) if key not in tips]
             lookup = {f["id"]: f for f in frames}
             corrected = {}
             for offset in range(0, len(edge_ids), SUBTITLE_GROUP_SIZE):
                 group = [lookup[key] for key in edge_ids[offset : offset + SUBTITLE_GROUP_SIZE]]
-                result = classify(
+                result = classify_decider(
                     decision_root / f"edge-check-{offset:03}",
                     group,
                     subtitle_questions(group),
                     "Verify subtitle presence in full-frame samples at a crop-derived dialogue edge. Judge each actual image independently.",
                     budget=run.BUDGET,
-                    model=DECISION_MODEL,
+                    model=PRESENCE_MODEL,
+                    repo=None,
                 )
                 accepted = accepted_answers(result["answers"])
                 corrected.update(
@@ -700,7 +740,7 @@ def dialogue_evidence(combined):
                         )
                     )
                     fallback = query(
-                        f"dialogue-edge-fallback-{DECISION_MODEL}-{i}-{offset}",
+                        f"dialogue-edge-fallback-v{DIALOGUE_SCAN_VERSION}-{DECISION_MODEL}-{i}-{offset}",
                         contract,
                         "Classify literal visible text in each image independently: character dialogue subtitles, other UI, none or uncertain. "
                         "Ignore HUD/FPS; do not infer from neighboring images. Preserve exact frame order.",
@@ -710,11 +750,11 @@ def dialogue_evidence(combined):
                         raise ValueError("Dialogue edge ownership mismatch")
                     corrected.update({r["frame_id"]: r["text_role"] for r in fallback["observations"]})
             dense = [dict(row, text_role=corrected.get(row["frame_id"], row["text_role"])) for row in dense]
-        run.save(decision_root / "observations.json", dict(observations=dense))
+        run.save(decision_root / "observations.json", dict(observations=dense, loading_tip_ids=sorted(tips)))
         return a, b, dense, frames
 
     # Do not mutate shared evidence in workers; overlapping scopes reduce in source order.
-    for a, b, dense, frames in ordered_collection(inspect_window, enumerate(windows), workers=run.BUDGET.luna_limit):
+    for a, b, dense, frames in ordered_collection(inspect_window, enumerate(windows), workers=DECISION_WORKERS):
         coarse = refine_dialogue_observations(
             coarse,
             dense,
@@ -735,7 +775,8 @@ def dialogue_evidence(combined):
             source_id=run.SID,
             source_digest=run.STATE["game_fingerprint"]["digest"],
             scan_version=DIALOGUE_SCAN_VERSION,
-            decision_model=DECISION_MODEL,
+            decision_model=PRESENCE_MODEL,
+            review_model=DECISION_MODEL,
             guards=guards,
             frames=list(all_frames.values()),
         ),
@@ -743,12 +784,13 @@ def dialogue_evidence(combined):
     return guards, all_frames
 
 
-def subtitle_region(positive):
+def subtitle_region(positive, text=None):
     if not positive:
         return None
-    from .subtitle_crop import combined_region
+    from .subtitle_crop import combined_region, consensus_layout, content_region
 
-    examples = list({f["id"]: f for f in [positive[0], positive[len(positive) // 2], positive[-1]]}.values())
+    ordered = sorted({f["id"]: f for f in positive}.values(), key=lambda f: f["source_ms"])
+    examples = ordered if len(ordered) <= 5 else [ordered[round(i * (len(ordered) - 1) / 4)] for i in range(5)]
     ids = [f["id"] for f in examples]
     schema = obj(
         dict(
@@ -770,55 +812,71 @@ def subtitle_region(positive):
         )
     )
     layout = query(
-        "subtitle-layout-decisions-v1",
+        "subtitle-layout-decisions-v2",
         schema,
         "Locate visible dialogue subtitles and speaker-name labels. Return tight boxes as fractions of frame width/height. "
-        "Ignore HUD, FPS, items and notifications. If absent use has_subtitle false and zero coordinates. Preserve image order.",
+        "Bound the actual visible lettering in each image independently, including every line. "
+        "Exclude menus, timestamps, title cards, HUD, FPS, items and notifications. "
+        "If absent use has_subtitle false and zero coordinates. Preserve image order.",
         examples,
     )
     try:
-        if [row["frame_id"] for row in layout["frames"]] != ids:
-            raise ValueError("Subtitle layout ownership mismatch")
-        region = combined_region(layout)
-        run.save(run.ROOT / "features/subtitle-crop-region.json", dict(region=region, no_resize=True, status="located"))
+        selected = consensus_layout(layout, examples)
+        region = combined_region(selected)
+        used = [row["frame_id"] for row in selected["frames"] if row["has_subtitle"]]
+        run.save(run.ROOT / "features/subtitle-crop-region.json", dict(
+            region=region, content_region=content_region(region, ordered, text or {}),
+            no_resize=True, status="located", sample_ids=ids, layout_ids=used
+        ))
         return region
     except ValueError as error:
         run.save(run.ROOT / "features/subtitle-crop-region.json", dict(status="full_frame_fallback", reason=str(error)))
         return None
 
 
-def subtitle_frames(frames, region):
+def subtitle_frames(frames, region, *, directory="integration-subtitle-crops"):
     if region is None:
         return frames
     from .subtitle_crop import crop_frame
 
     result = []
     for frame in frames:
-        path = run.ROOT / "integration-subtitle-crops" / f"{frame['source_ms']:09}.jpg"
+        path = run.ROOT / directory / f"{frame['source_ms']:09}.jpg"
         crop_frame(frame["path"], path, region)
         result.append(dict(frame, path=str(path)))
     return result
 
 
 def subtitle_groups(guards, all_frames):
-    from subtitler.subtitle_consolidation import consolidate
+    from subtitler import subtitle_consolidation
 
-    model = DECISION_MODEL
     region_path = run.ROOT / "features/subtitle-crop-region.json"
-    region = run.load(region_path).get("region") if region_path.exists() else None
+    layout = run.load(region_path) if region_path.exists() else {}
+    region = layout.get("content_region", layout.get("region"))
     ids = list(dict.fromkeys(key for guard in guards for key in guard["evidence_frame_ids"]))
-    crops = {f["id"]: f for f in subtitle_frames([all_frames[key] for key in ids], region)}
-    groups = consolidate(
+    # Terminology and relevance consume the same grouping. Bind the cache to
+    # original pixels before producing any crops, including singleton groups.
+    sources = [(key, all_frames[key]["source_ms"], hashlib.sha256(Path(all_frames[key]["path"]).read_bytes()).hexdigest())
+               for key in ids]
+    identity = [(guard["id"], guard["evidence_frame_ids"]) for guard in guards]
+    digest = hashlib.sha256(json.dumps([region, identity, sources], separators=(",", ":")).encode()).hexdigest()
+    folder = (run.ROOT / "features/subtitle-consolidation" / f"v{subtitle_consolidation.VERSION}"
+              / subtitle_consolidation.MODEL / digest[:24])
+    if (folder / "groups.json").exists():
+        saved = run.load(folder / "groups.json")
+        if saved.get("input_digest") == digest:
+            return saved["groups"]
+    directory = "integration-content-crops" if region != layout.get("region") else "integration-subtitle-crops"
+    crops = {f["id"]: f for f in subtitle_frames([all_frames[key] for key in ids], region, directory=directory)}
+    return subtitle_consolidation.consolidate(
         guards,
         all_frames,
         crops,
-        run.ROOT / "features/subtitle-consolidation" / model,
-        repo=None,
+        folder,
+        input_digest=digest,
         budget=run.BUDGET,
-        model=model,
-        classifier=classify,
+        cropped=region is not None,
     )
-    return groups
 
 
 def relevance(guards, all_frames, combined):
@@ -852,7 +910,7 @@ def relevance(guards, all_frames, combined):
         fm = {f["id"]: f for f in combined["frames"]}
         context = [o for o in combined["observations"] if lo - 3500 <= fm[o["frame_id"]]["source_ms"] <= hi + 3500]
         decision = classify(
-            run.ROOT / f"features/relevance-decisions-{model}-{i}",
+            run.ROOT / f"features/relevance-decisions-v{DIALOGUE_RELEVANCE_VERSION}-{model}-{i}",
             frames,
             relevance_questions(batch),
             json.dumps(dict(ranges=batch, gameplay_context=context), ensure_ascii=False, separators=(",", ":")),
@@ -883,7 +941,7 @@ def relevance(guards, all_frames, combined):
             )
         )
         value = query(
-            f"dialogue-relevance-decisions-fallback-{model}-{i}",
+            f"dialogue-relevance-decisions-fallback-v{DIALOGUE_RELEVANCE_VERSION}-{model}-{i}",
             schema,
             "Classify each supplied dialogue range independently using only its assigned images, with surrounding gameplay observations as context. "
             "story_dialogue means scene-specific story, instructions, discoveries, objectives, or consequential interaction. "

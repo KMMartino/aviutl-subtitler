@@ -206,7 +206,7 @@ def preflight_auto_edit(
         qwen_ready = False
     providers["perplexity"] = (
         _status(
-            "ready", "Perplexity key is configured for text-only ASR vocabulary preparation. Usage can incur charges."
+            "ready", "Perplexity receives vocabulary text, gameplay screenshots and subtitle images. Usage can incur charges."
         )
         if env.get("PERPLEXITY_API_KEY", "").strip()
         else _status(

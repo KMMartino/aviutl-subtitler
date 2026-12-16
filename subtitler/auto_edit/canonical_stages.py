@@ -11,6 +11,7 @@ from . import (
     consolidation,
     dense_visual_graph,
     focus_reviews,
+    loading_screens,
     recording_overlay_prepass,
     resolve_context,
     review_expressions,
@@ -104,7 +105,11 @@ def source_evidence():
                 combined = dict(
                     frames=ordered, observations=[observations[f["id"]] for f in ordered], targeted_requests=requests
                 )
-            run.save(visual_path, combined)
+            if "loading_detection" not in combined:
+                run.save(visual_path, combined)
+                windows = collector.dialogue_windows(combined, run.DURATION)
+                combined = loading_screens.collect(run, combined, windows=windows)
+                run.save(visual_path, combined)
             terms = collect_terminology.collect(collector, combined)
             dictionary = terms["components"]["terminology"]
             terminology.publish(0, dictionary["entries"] + dictionary.get("public_recognition_terms", []))

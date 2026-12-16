@@ -8,6 +8,7 @@ import time
 from typing import Any, Iterator
 
 from .editorial_concurrency import DECIDER_WORKERS, QWEN_WORKERS, TRANSCRIPTION_WORKERS
+from .perplexity_decisions import MODELS as DECIDER_MODELS
 
 
 class ModelRequestBudget:
@@ -38,11 +39,11 @@ class ModelRequestBudget:
     def slot(self, kind: str, *, event_journal: Path | None = None) -> Iterator[None]:
         queued = time.monotonic()
         model = kind.rsplit(':', 1)[-1]
-        group = ('decider' if model in ('pplx-decider-v1.2', 'pplx-decider-flash-v1.2') else
+        group = ('decider' if model in DECIDER_MODELS else
                  'qwen' if kind in ('native_vocal_classification', 'requested_native_audio') else
                  'transcription' if kind in ('hosted_transcription', 'hosted_terminology_recognition',
                                             'requested_hosted_speech') else '')
-        weight = (2 if model in ('pplx-decider-v1.2', 'pplx-decider-flash-v1.2') else
+        weight = (2 if model in DECIDER_MODELS else
                   1 if self.weighted_luna and model == 'gpt-6-luna' else 4)
         token = object()
         entry = (token, group)

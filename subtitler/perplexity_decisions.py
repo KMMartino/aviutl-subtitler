@@ -18,6 +18,7 @@ from PIL import Image
 from .editorial_concurrency import DECIDER_WORKERS
 
 MODELS = ('pplx-decider-v1.2', 'pplx-decider-flash-v1.2', 'pplx-decider-v1.3')
+MAX_IMAGES = 8
 
 
 class RequestPacer:
@@ -66,7 +67,7 @@ def request_body(payload: dict[str, Any]) -> dict[str, Any]:
                 state.append(dict(type='image_url', image_url=dict(url=url)))
             else:
                 raise ValueError('Unsupported Perplexity evidence part')
-    if images > 8:
+    if images > MAX_IMAGES:
         raise ValueError('Perplexity accepts at most eight images; use a bounded evidence packet')
     translated = {}
     for q in questions:
