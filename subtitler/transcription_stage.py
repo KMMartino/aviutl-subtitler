@@ -127,6 +127,7 @@ def _transcribe_source(
         profile_enabled=inputs.diagnostics_enabled,
         metadata={
             "samples": samples,
+            "bound_ctc_padding": True,
             "stage_progress_reporter": stage_progress_reporter("VAD"),
             "on_speech_activity": inputs.on_speech_activity,
         },

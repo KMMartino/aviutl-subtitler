@@ -522,6 +522,7 @@ class ExistingPipelineBackend:
                     else None
                 ),
                 max_split_depth=max(0, int(alignment_cfg["max_split_depth"])),
+                retain_ctc_support=bool(request.metadata.get("bound_ctc_padding")),
                 vad_session=vad_session,
             )
 
@@ -587,6 +588,10 @@ class ExistingPipelineBackend:
             release_transcriber()
 
         segments = aligned_chunks_to_segments(aligned, request.language)
+        if request.metadata.get("bound_ctc_padding"):
+            from subtitler.ctc_padding import apply_ctc_timing
+
+            apply_ctc_timing(aligned, segments, raw_vad_intervals)
         status = transcription_result_status(
             selected_chunk_count=len(transcription_chunks),
             usable_segment_count=sum(bool(segment.text.strip()) for segment in segments),

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+from itertools import repeat
 import warnings
 from pathlib import Path
+from typing import Any, Literal
 
 from .audio import write_wav_segment
 from .errors import AlignmentError
@@ -40,7 +42,7 @@ def proportional_alignment(item: TranscriptChunk, language: str) -> AlignedChunk
         return AlignedChunk(chunk=item.chunk, text=text, tokens=[], fallback=True)
     duration = max(item.chunk.end - item.chunk.start, 0.001)
     step = duration / len(chars)
-    kind = "char" if is_japanese_language(language) else "word"
+    kind: Literal["char", "word"] = "char" if is_japanese_language(language) else "word"
     tokens = [
         AlignedToken(
             text=part,
@@ -64,6 +66,7 @@ class ForcedAligner:
         sample_rate: int,
         emission_batch_size: int = 4,
         torch_threads: int | None = None,
+        retain_ctc_support: bool = False,
     ) -> None:
         self.model_name = model_name
         self.language = language
@@ -75,8 +78,9 @@ class ForcedAligner:
         self.sample_rate = sample_rate
         self.emission_batch_size = emission_batch_size
         self.torch_threads = torch_threads
-        self.alignment_model = None
-        self.alignment_tokenizer = None
+        self.retain_ctc_support = retain_ctc_support
+        self.alignment_model: Any = None
+        self.alignment_tokenizer: Any = None
         self._load_model()
 
     def _resolve_device(self) -> str:
@@ -201,7 +205,13 @@ class ForcedAligner:
             spans = get_spans(tokens_starred, segments, blank_token)
             results = postprocess_results(text_starred, spans, stride, scores)
             tokens = []
-            for result in results:
+            # postprocess_results removes the edge wildcards and distributes
+            # CTC blanks. Preserve the actual matched frames before that padding.
+            from .ctc_padding import match_metadata
+
+            matches = (match_metadata(text_starred, tokens_starred, spans, blank_token, stride, item.chunk.start)
+                       if self.retain_ctc_support else repeat({}, len(results)))
+            for result, metadata in zip(results, matches, strict=True):
                 token_text = str(result.get("text", "")).strip()
                 if not token_text:
                     continue
@@ -213,6 +223,7 @@ class ForcedAligner:
                         start=max(item.chunk.start, min(start, item.chunk.end)),
                         end=max(item.chunk.start, min(end, item.chunk.end)),
                         kind="char" if self.split_size == "char" else "word",
+                        metadata=dict(metadata),
                     )
                 )
             if tokens:

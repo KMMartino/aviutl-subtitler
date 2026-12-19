@@ -90,6 +90,7 @@ class TranscriptionStageTests(unittest.TestCase):
         self.assertEqual(request.profile_enabled, True)
         self.assertEqual(request.sidecar_base, context.artifacts.base)
         self.assertEqual(request.metadata["samples"], [0, 1, 2, 3])
+        self.assertTrue(request.metadata["bound_ctc_padding"])
         self.assertTrue(callable(request.metadata["stage_progress_reporter"]))
         extract.assert_called_once_with(
             context.input_path,

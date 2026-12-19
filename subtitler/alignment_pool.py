@@ -34,6 +34,7 @@ class AlignmentConfig:
     max_split_depth: int = 4
     vad_session: VadSession | None = None
     isolate_models: bool = False
+    retain_ctc_support: bool = False
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ class _InProcessAlignmentPool:
                     sample_rate=self.config.sample_rate,
                     emission_batch_size=self.config.emission_batch_size,
                     torch_threads=self.config.torch_threads,
+                    retain_ctc_support=self.config.retain_ctc_support,
                 )
                 print(f"[{self._log_label}, worker={worker_id}] Ready with dedicated model.", flush=True)
         except BaseException as exc:
